@@ -1897,15 +1897,13 @@ Return ONLY valid JSON in this format:
     } catch (error) {
       console.warn('[recommendation-waste] Shadow evidence unavailable:', restaurantId, error.code || 'READ_FAILED');
     }
-    const stored = shadow
-      ? [{ ...recommendationsWithWasteInput[0], waste_shadow: shadow }, ...recommendationsWithWasteInput.slice(1)]
-      : recommendationsWithWasteInput;
     const { data, error } = await supabase.rpc(
-      'save_daily_recommendations',
+      'save_daily_recommendations_with_waste_evidence',
       {
         p_restaurant_id: restaurantId,
         p_generated_date: currentDate,
-        p_recommendations: stored,
+        p_recommendations: recommendationsWithWasteInput,
+        p_evidence: shadow,
       }
     );
 
@@ -2033,8 +2031,6 @@ const forStaff = (r) => ({
   talking_point: r?.talking_point ?? null,
 });
 
-const forOwner = ({ waste_shadow, ...ticket }) => ticket;
-
 // ─── On-demand handler ────────────────────────────────────────────────────────
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ message: 'Method not allowed' });
@@ -2104,7 +2100,7 @@ export default async function handler(req, res) {
       .single();
 
     if (!cacheError && cached?.recommendations) {
-      return res.status(200).json({ recommendations: staffView ? cached.recommendations.map(forStaff) : cached.recommendations.map(forOwner), cached: true, date: currentDate });
+      return res.status(200).json({ recommendations: staffView ? cached.recommendations.map(forStaff) : cached.recommendations, cached: true, date: currentDate });
     }
 
     // Generating costs a Claude call, so only for restaurants that are paid

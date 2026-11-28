@@ -273,12 +273,15 @@ snapshots lack historical units and count-only rows. Permanent assessment
 summaries preserve counts and known values for omitted batches. Historical
 batch identities are available where the compact result retains them.
 
-Each successful generation saves shadow evidence with the daily briefing
-for an enabled projection restaurant. It records the ingredient list used,
+Each successful generation for an enabled projection restaurant saves
+shadow evidence in projection_private.waste_dish_evidence, in the same
+transaction as the daily briefing. It records the ingredient list used,
 the projected alternative and its source or fallback reason, and legacy
-evidence when available. The existing daily briefing cache retains the
-latest saved generation for a date. Shadow evidence is collected after
-selection and is excluded from the owner recommendation API response.
+evidence when available. Each restaurant and date retains evidence for
+the latest saved generation. The rollout comparison reads both together.
+Ticket JSON keeps waste_input for the owner dashboard. The migration
+moves previously embedded shadow evidence into private storage and keeps
+older writers safe during deployment.
 
 Review skips, failures, cutoff-to-save delay, commit RPC timings against
 8 seconds, compact and payload bytes, fallback runs, review reasons and

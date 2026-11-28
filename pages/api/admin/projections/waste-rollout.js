@@ -37,8 +37,7 @@ export default async function handler(req, res) {
         .eq('restaurant_id', target).eq('snapshot_date', snapshotDate).order('id'), 'dated waste risk snapshots'),
       readAllInventoryRows(() => adminDb.from('ingredients').select('id,name')
         .eq('restaurant_id', target).order('id'), 'ingredient names'),
-      adminDb.from('ai_recommendations').select('recommendations')
-        .eq('restaurant_id', target).eq('generated_date', date).maybeSingle(),
+      adminDb.rpc('waste_rollout_briefing', { target, day: date, actor: admin.user.id }),
       adminDb.from('admin_job_runs').select('result')
         .eq('job', 'run-waste-projection-assessments')
         .gte('started_at', date + 'T00:00:00Z').lt('started_at', tomorrow + 'T00:00:00Z')
@@ -48,7 +47,6 @@ export default async function handler(req, res) {
       snapshots, assessment, new Map(names.map(row => [row.id, row.name])),
       projectionDayNumber(date) - projectionDayNumber(snapshotDate),
     );
-    const tickets = briefing.data?.recommendations ?? [];
     const timings = (runs.data ?? []).flatMap(row => row.result?.rpc_ms?.commit ?? []).filter(Number.isFinite);
     return res.status(200).json({
       health, comparison, snapshotDate,
@@ -58,10 +56,7 @@ export default async function handler(req, res) {
         boundary: assessment.boundary, compact_bytes: assessment.compact_bytes, payload_bytes: assessment.payload_bytes,
         omitted: assessment.omitted,
       },
-      briefing: briefing.error ? null : {
-        input: tickets[0]?.waste_input ?? null, shadow: tickets[0]?.waste_shadow ?? null,
-        titles: tickets.map(row => row.title),
-      },
+      briefing: briefing.error ? null : briefing.data,
       commit: timings.length ? { max_ms: Math.max(...timings), calls: timings.length } : null,
     });
   } catch (error) {

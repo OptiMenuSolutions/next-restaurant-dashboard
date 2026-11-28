@@ -172,7 +172,7 @@ before(async () => {
     'holiday_learning', 'outlier_runs', 'nightly_runs',
     'nightly_review', 'benchmarks', 'benchmark_build_fixes',
     'snapshot_performance', 'cpi_gap', 'national_census', 'timezone_cache', 'monitor', 'waste_risk_storage',
-    'pos_sync_lease', 'waste_daily_jobs', 'waste_daily_runner', 'waste_compact_result', 'waste_correction_sources', 'waste_assessment_reader', 'waste_assessment_admin', 'waste_assessment_preview', 'waste_review_cap', 'waste_dish_shadow', 'waste_rollout',
+    'pos_sync_lease', 'waste_daily_jobs', 'waste_daily_runner', 'waste_compact_result', 'waste_correction_sources', 'waste_assessment_reader', 'waste_assessment_admin', 'waste_assessment_preview', 'waste_review_cap', 'waste_dish_shadow', 'waste_rollout', 'waste_dish_evidence',
   ]) {
     if (suffix === 'timezone_cache') {
       q(`do $copy$ declare d text; begin
@@ -190,6 +190,13 @@ before(async () => {
         execute replace(d,'FUNCTION projection_private.lifecycle_prior_sales(',
           'FUNCTION projection_private.test_prior_sales_original(');
       end $copy$;`);
+    }
+    if (suffix === 'waste_dish_evidence') {
+      q(`insert into public.restaurants(id,name,operational_timezone,deactivated_at)
+          values ('${id(8801)}','Private Dish fixture','UTC',clock_timestamp());
+        insert into public.ai_recommendations(id,restaurant_id,generated_date,recommendations)
+        values ('${id(8802)}','${id(8801)}','2026-01-01',
+          '[{"title":"Migrated","waste_input":{"mode":"legacy"},"waste_shadow":{"observed_at":"2026-01-01T11:00:00Z","marker":"migrated"}}]');`);
     }
     const files = names.filter(
       name => name.endsWith(`_projection_${suffix}.sql`)

@@ -877,3 +877,100 @@ test('the surface reader uses the second occurrence of a repeated local cutoff',
   assert.equal(after.assessment_id, assessment);
   assert.equal(new Date(after.inventory_boundary).toISOString(), '2026-10-31T05:30:00.000Z');
 });
+
+test('Dish evidence moves out of saved tickets and respects the existing NFC lock and purge', () => {
+  // This restaurant was seeded before the migration to exercise the backfill.
+  const tenant = '20000000-0000-4000-8000-000000008801';
+  const admin = '20000000-0000-4000-8000-000000000099';
+  const token = id(8803);
+  const now = q("select (now() at time zone 'America/New_York')::date;");
+  const read = day => JSON.parse(q(`set role service_role;
+    select public.waste_rollout_briefing('${tenant}','${day}','${admin}');`));
+  const evidence = marker => ({ observed_at: now + 'T11:00:00Z', marker });
+  const original = [{ title: 'Live Dish', waste_input: { mode: 'legacy', reason: 'switch_off' } }];
+  const stored = day => JSON.parse(q(`select recommendations from public.ai_recommendations
+    where restaurant_id='${tenant}' and generated_date='${day}';`));
+
+  const migrated = read('2026-01-01');
+  assert.equal(migrated.shadow.marker, 'migrated');
+  assert.deepEqual(stored('2026-01-01'), [{ title: 'Migrated', waste_input: { mode: 'legacy' } }]);
+
+  // Match the deployed save RPC's lock, upsert and return contract.
+  q(`alter table public.ai_recommendations alter column id set default gen_random_uuid();
+    alter table public.ai_recommendations add unique(restaurant_id, generated_date);
+    alter table public.restaurants add column nfc_token uuid;
+    update public.restaurants set nfc_token = '${token}', deactivated_at = null where id='${tenant}';
+    create table public.nfc_tag_taps(restaurant_id uuid, tapped_at timestamptz);
+    grant select on public.nfc_tag_taps to service_role;
+    grant insert, update on public.ai_recommendations to service_role;
+
+    create function public.save_daily_recommendations(
+      p_restaurant_id uuid, p_generated_date date, p_recommendations jsonb
+    )
+    returns table(saved boolean, locked boolean, tap_count bigint, first_tap_at timestamptz)
+    language plpgsql set search_path = '' as $$
+    declare taps bigint; first_tap timestamptz;
+    begin
+      perform pg_advisory_xact_lock(hashtextextended(p_restaurant_id::text, 0));
+      select count(*), min(tapped_at) into taps, first_tap from public.nfc_tag_taps
+        where restaurant_id = p_restaurant_id
+          and (tapped_at at time zone 'America/New_York')::date = p_generated_date;
+      if taps > 0 and exists (select 1 from public.ai_recommendations
+          where restaurant_id = p_restaurant_id and generated_date = p_generated_date) then
+        return query select false, true, taps, first_tap;
+        return;
+      end if;
+      insert into public.ai_recommendations(restaurant_id,generated_date,recommendations)
+      values (p_restaurant_id,p_generated_date,p_recommendations)
+      on conflict (restaurant_id,generated_date) do update set recommendations=excluded.recommendations;
+      return query select true, false, taps, first_tap;
+    end;
+    $$;
+
+    create function public.get_staff_briefing(token uuid)
+    returns table(restaurant_id uuid, restaurant_name text, recommendations jsonb)
+    language sql stable security definer set search_path = '' as $$
+      select r.id, r.name, (select ar.recommendations from public.ai_recommendations ar
+        where ar.restaurant_id=r.id and ar.generated_date=(now() at time zone 'America/New_York')::date
+        limit 1)
+      from public.restaurants r where r.nfc_token=token;
+    $$;`);
+
+  // A request served by the old deployment still writes safe ticket JSON.
+  const legacyPayload = [{ ...original[0], waste_shadow: evidence('old deployment') }];
+  q(`set role service_role;
+    select * from public.save_daily_recommendations('${tenant}','${now}',${lit(legacyPayload)});`);
+  assert.deepEqual(stored(now), original);
+  assert.deepEqual(read(now).shadow, evidence('old deployment'));
+
+  const save = (recommendations, shadow) => q(`set role service_role;
+    select saved || ':' || locked from public.save_daily_recommendations_with_waste_evidence(
+      '${tenant}','${now}',${lit(recommendations)},${shadow === null ? 'null' : lit(shadow)});`);
+  assert.equal(save(original, evidence('new deployment')), 'true:false');
+  assert.deepEqual(stored(now), original);
+  assert.deepEqual(read(now), {
+    input: original[0].waste_input, shadow: evidence('new deployment'), titles: ['Live Dish'],
+  });
+  assert.deepEqual(JSON.parse(q(`set role anon; select recommendations from public.get_staff_briefing('${token}');`)), original);
+
+  assert.equal(save(original, null), 'true:false');
+  assert.equal(read(now).shadow, null);
+  assert.equal(save(original, evidence('locked evidence')), 'true:false');
+  q(`insert into public.nfc_tag_taps values ('${tenant}', '${now}T14:00:00Z');`);
+  assert.equal(save([{ title: 'Rejected' }], evidence('rejected')), 'false:true');
+  assert.deepEqual(stored(now), original);
+  assert.deepEqual(read(now).shadow, evidence('locked evidence'));
+
+  for (const role of ['anon', 'authenticated']) {
+    bad(`set role ${role}; select * from projection_private.waste_dish_evidence;`, /permission denied/);
+    bad(`set role ${role}; select public.waste_rollout_briefing('${tenant}','${now}','${admin}');`, /permission denied/);
+    bad(`set role ${role}; select * from public.save_daily_recommendations_with_waste_evidence(
+      '${tenant}','${now}','[]',null);`, /permission denied/);
+  }
+  bad(`set role service_role; select public.waste_rollout_briefing('${tenant}','${now}','${tenant}');`, /administrator/);
+
+  q(`select public.purge_restaurant('${tenant}');`);
+  assert.equal(q(`select count(*) from projection_private.waste_dish_evidence where restaurant_id='${tenant}';`), '0');
+  assert.equal(q(`select deleted_rows->>'waste_dish_evidence' from public.projection_account_purge_log
+    order by purged_at desc limit 1;`), '2');
+});
