@@ -64,12 +64,12 @@ async function handler(req, res) {
     // Skip if already generated today (e.g. a user triggered on-demand earlier)
     const { data: existing } = await supabase
       .from('ai_recommendations')
-      .select('id')
+      .select('recommendations')
       .eq('restaurant_id', restaurant.id)
       .eq('generated_date', currentDate)
       .single();
 
-    if (existing) {
+    if (existing?.recommendations?.length >= 3) {
       results.skipped.push(restaurant.name);
       continue;
     }

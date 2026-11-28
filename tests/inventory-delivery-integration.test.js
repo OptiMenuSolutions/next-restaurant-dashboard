@@ -27,6 +27,8 @@ function inventoryDatabase({
   posUsageJobs = [],
   confirmations = [],
   onQuery = () => {},
+  addInvoiceItem = null,
+  recipeLine = null,
 } = {}) {
   const invoice = {
     id: 'invoice-owned',
@@ -157,6 +159,9 @@ function inventoryDatabase({
       },
     ],
   };
+
+  if (addInvoiceItem) tables.invoice_items.push({ invoice_id: invoice.id, invoices: invoice, ...addInvoiceItem });
+  if (recipeLine) tables.menu_items[0].menu_item_components[0].component_ingredients.push(recipeLine);
 
   const valueAt = (row, column) =>
     column.split('.').reduce(
@@ -690,4 +695,49 @@ test('as-of inventory rejects a POS rewrite that races the stock calculation', a
     calculateInventoryAsOf(db, RID, BOUNDARY, EASTERN),
     { code: 'POS_USAGE_NOT_APPLIED' }
   );
+});
+
+test('Echo skips only the unconvertible can line on an otherwise valid invoice in both builds', async () => {
+  const tomato = { id: 'tomato', name: 'Tomato Whole Plum with Basil', unit: 'fl oz' };
+  const line = { id: 'tomato-can-line', ingredient_id: tomato.id, ingredients: tomato,
+    unit: 'can', quantity: 2, unit_cost: 3 };
+  const db = inventoryDatabase({ addInvoiceItem: line });
+  const regular = await calculateInventory(db, RID, '2026-11-05');
+  const asOf = await calculateInventoryAsOf(db, RID, BOUNDARY, EASTERN);
+
+  assert.deepEqual(regular.rows.map(row => row.invoice_item_id), ['line-owned']);
+  assert.deepEqual(asOf.rows, regular.rows.map(row => ({ ...row, computed_at: asOf.rows[0].computed_at })));
+  assert.deepEqual(asOf.conversionIssues, regular.conversionIssues);
+  assert.deepEqual(regular.conversionIssues, [{
+    key: 'invoice:tomato-can-line', ingredient_id: 'tomato',
+    ingredient_name: tomato.name, reason: 'invoice_conversion_required',
+    from_unit: 'can', to_unit: 'fl oz', invoice_item_id: line.id,
+  }]);
+
+  tomato.ingredient_unit_conversions = [{
+    id: 'fixed', ingredient_id: tomato.id, from_unit: 'can', to_unit: 'fl oz', factor: 28, basis: 'measured',
+  }];
+  const repaired = await calculateInventoryAsOf(db, RID, BOUNDARY, EASTERN);
+  assert.deepEqual(repaired.conversionIssues, []);
+  assert.equal(repaired.rows.find(row => row.invoice_item_id === line.id).remaining_qty, 56);
+});
+
+test('recipe usage skips the bad portion, preserves other usage, and reports once per component', async () => {
+  const sauce = { id: 'sauce', name: 'Tomato Sauce', unit: 'fl oz' };
+  const sales = ['2026-11-03', '2026-11-04'].map((sale_date, i) => ({
+    id: `sale-${i}`, restaurant_id: RID, sale_date, item_name: 'Chicken Sandwich', quantity_sold: 5,
+  }));
+  const db = inventoryDatabase({
+    posSales: sales,
+    addInvoiceItem: {
+      id: 'good-sauce', ingredient_id: sauce.id, ingredients: sauce, unit: 'fl oz', quantity: 20, unit_cost: 1,
+    },
+    recipeLine: { id: 'bad-portion', quantity: 1, unit: 'can', ingredients: sauce },
+  });
+
+  const result = await calculateInventoryAsOf(db, RID, BOUNDARY, EASTERN);
+  assert.equal(result.rows.find(row => row.invoice_item_id === 'line-owned').remaining_qty, 90);
+  assert.equal(result.risks.find(row => row.ingredientId === sauce.id).inventoryIncomplete, true);
+  assert.equal(result.conversionIssues.length, 1);
+  assert.equal(result.conversionIssues[0].recipe_component_id, 'bad-portion');
 });

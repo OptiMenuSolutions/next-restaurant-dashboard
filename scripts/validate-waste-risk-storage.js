@@ -9,6 +9,8 @@ import { readWasteAssessment } from '../lib/wasteAssessmentReader.js';
 import { assessProjectedWasteRisk } from '../lib/wasteRiskProjection.js';
 import { projectionCalibrationKey } from '../lib/projections/settings.js';
 import { shiftProjectionDate as shift } from '../lib/projections/businessTime.js';
+import { readFileSync } from 'node:fs';
+import { fillDishTickets, recommendationHistory } from '../lib/ai/fillDishTickets.js';
 
 const id = n => `91000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const REST=id(1), ING=id(2), DISH=id(3), BATCH=id(4), RUN=id(5), OWNER=id(6);
@@ -973,4 +975,104 @@ test('Dish evidence moves out of saved tickets and respects the existing NFC loc
   assert.equal(q(`select count(*) from projection_private.waste_dish_evidence where restaurant_id='${tenant}';`), '0');
   assert.equal(q(`select deleted_rows->>'waste_dish_evidence' from public.projection_account_purge_log
     order by purged_at desc limit 1;`), '2');
+});
+
+test('daily dish appends are serialized and feature picks reach projection treatment', async () => {
+  const tenant = id(9901), menuId = id(9902), job = id(9904), lease = id(9905);
+  const today = '2026-11-28';
+  const prior = { title: 'First dish', type: 'waste', description: 'Original copy', priority: 1 };
+  const name = 'House Starter (Warm)';
+  const candidate = { name, category: 'Small Plates', normalCategory: false, hasRecipe: true };
+  const { tickets } = fillDishTickets({
+    saved: [prior], normal: [], candidates: [candidate], menu: [candidate], history: [], day: today,
+  });
+  assert.equal(tickets[0].title, name);
+
+  q(`alter table public.ai_recommendations add column type text;
+    insert into public.restaurants(id,name,operational_timezone) values ('${tenant}','Launch fixture','UTC');
+    insert into public.ai_recommendations(restaurant_id,generated_date,recommendations) values
+      ('${tenant}','${today}',${lit([prior])});
+    insert into public.nfc_tag_taps values ('${tenant}','${today}T14:00:00Z');
+    insert into public.menu_items(id,restaurant_id,name,created_at) values
+      ('${menuId}', '${tenant}', '${name}', now());
+    insert into public.projection_jobs(id,restaurant_id,business_date,model_major,job_kind)
+      values ('${job}','${tenant}','${today}',4,'maintenance');
+    insert into public.projection_job_leases(restaurant_id,job_id,token,expires_at)
+      values ('${tenant}','${job}','${lease}',now()+interval '5 minutes');
+    insert into public.projection_nightly_dish_facts(restaurant_id,business_date,dish_id,units,source_revision)
+      select '${tenant}','${today}',id,6,'test' from public.projection_dishes where menu_item_id='${menuId}';`);
+  const dishId = q(`select id from public.projection_dishes where menu_item_id='${menuId}';`);
+  q(readFileSync(new URL('../supabase/migrations/20261128194943_preserve_daily_dish_tickets.sql', import.meta.url), 'utf8'));
+
+  const call = (candidates, day = today) =>
+    `select public.append_daily_dish_tickets('${tenant}','${day}',${lit(candidates)},'{}',null)`;
+  const { localBin, localPsql, localDir, container } = projectionTestConnection();
+  const run = sql => promisify(execFile)(localBin ? localPsql : 'docker', [
+    ...(localBin ? ['-h', localDir, '-p', '55462'] : ['exec', container, 'psql']),
+    '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql,
+  ], { encoding: 'utf8', timeout: 30_000 });
+
+  const first = run(`begin; set role service_role; ${call(tickets)}; select pg_sleep(0.2); commit;`);
+  const second = run(`set role service_role; ${call([...tickets, { title: 'Third dish' }, { title: 'Fourth dish' }])};`);
+  await Promise.all([first, second]);
+
+  const saved = JSON.parse(q(`select recommendations from public.ai_recommendations
+    where restaurant_id='${tenant}' and generated_date='${today}';`));
+  assert.deepEqual(saved[0], prior);
+  assert.equal(saved.length, 3);
+  assert.equal(new Set(saved.map(ticket => ticket.title)).size, saved.length);
+  assert.deepEqual(saved.slice(1).map(ticket => ticket.title), [name, 'Third dish']);
+  assert.deepEqual(recommendationHistory([{ generated_date: today, recommendations: saved }])
+    .find(entry => entry.title === name), { date: today, title: name });
+
+  q(`set role service_role; select public.projection_refresh_treatments('${job}','${lease}','${today}');`);
+  assert.equal(q(`select recommended from public.projection_nightly_dish_facts where dish_id='${dishId}';`), 't');
+
+  const shortDay = '2026-11-29';
+  assert.equal(JSON.parse(q(`set role service_role; ${call(tickets, shortDay)};`)).alert_short, true);
+  assert.equal(JSON.parse(q(`set role service_role; ${call(tickets, shortDay)};`)).alert_short, false);
+  bad(`set role authenticated; ${call(tickets)};`, /permission denied/);
+});
+
+test('inventory issue commit deduplicates alerts, resolves repaired lines and preserves review entries', () => {
+  const tenant = id(9901), ingredient = id(9910), line = id(9911);
+  const issue = {
+    key: `invoice:${line}`, reason: 'invoice_conversion_required',
+    ingredient_id: ingredient, ingredient_name: 'Tomatoes', invoice_item_id: line,
+    from_unit: 'can', to_unit: 'fl oz',
+  };
+  const recipe = { key: 'recipe:1', reason: 'recipe_usage_conversion_required', ingredient_id: ingredient };
+
+  q(`create table public.current_inventory(restaurant_id uuid, ingredient_id uuid);
+    grant all on public.current_inventory to service_role;
+    create function public.commit_inventory_build(uuid,uuid,jsonb,jsonb)
+    returns jsonb language plpgsql set search_path='' as $$
+    begin
+      delete from public.current_inventory where restaurant_id = $1;
+      insert into public.current_inventory(restaurant_id, ingredient_id)
+      select $1, (value->>'ingredient_id')::uuid from jsonb_array_elements($3);
+      return jsonb_build_object('rows', jsonb_array_length($3));
+    end $$;`);
+
+  q(readFileSync(new URL('../supabase/migrations/20261128194944_isolate_inventory_conversion_issues.sql', import.meta.url), 'utf8'));
+  const rpc = issues => `select public.commit_inventory_build_with_conversion_issues(
+    '${tenant}', '${line}', ${lit([{ ingredient_id: ingredient }])}, null, ${lit(issues)});`;
+  const rebuild = issues => JSON.parse(q(`set role service_role; ${rpc(issues)}`));
+
+  assert.equal(rebuild([issue, recipe]).alerts.length, 2);
+  assert.deepEqual(rebuild([issue, recipe]).alerts, []);
+  assert.equal(q(`select inventory_incomplete from public.current_inventory where restaurant_id='${tenant}';`), 't');
+  assert.equal(rebuild([]).inventory.rows, 1);
+  assert.equal(q(`select count(*) from public.inventory_conversion_issues where resolved_at is not null;`), '2');
+  assert.equal(q(`select inventory_incomplete from public.current_inventory where restaurant_id='${tenant}';`), 'f');
+  assert.deepEqual(rebuild([issue, recipe]).alerts, [recipe]);
+
+  const review = { issue_key: issue.key, reason: issue.reason, ingredient_id: ingredient };
+  assert.deepEqual(JSON.parse(q(`select projection_private.compact_waste_assessment_result(
+    ${lit({ items: [], needs_review: [review] })},'2026-11-28','[]') -> 'needs_review';`)), [review]);
+  bad(`set role authenticated; ${rpc([issue])}`, /permission denied/);
+
+  q(`select public.purge_restaurant('${tenant}');`);
+  assert.equal(q(`select count(*) from public.inventory_conversion_issues where restaurant_id='${tenant}';`), '0');
+  assert.equal(q(`select count(*) from projection_private.dish_generation_days where restaurant_id='${tenant}';`), '0');
 });

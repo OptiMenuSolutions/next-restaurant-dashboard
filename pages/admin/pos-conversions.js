@@ -175,6 +175,13 @@ export default function PosConversions() {
           <strong>{row.name}</strong>
           {used && <span>{used}</span>}
           {row.note && <span className="pc-note">{row.note}</span>}
+          {(row.inventory_issues || []).map(issue => (
+            <span className="pc-note" key={issue.key}>
+              {issue.invoice_item_id
+                ? `Invoice line ${issue.invoice_item_id}`
+                : `Dish ${issue.dish_id}, recipe component ${issue.recipe_component_id}`}
+            </span>
+          ))}
         </div>
         <span className="pc-qty">1 <em>{row.from}</em></span>
         <span className="pc-eq" aria-hidden="true">=</span>

@@ -491,3 +491,15 @@ test('fallback gives an uncovered tail zero allowance without freezing synthetic
   assert.equal(following.new_demands[0].business_date, useBy);
   assert.equal(risk(following, 20).risk_qty, 22);
 });
+
+test('an excluded inventory line removes that ingredient from risk even with stock, and records review without stock', () => {
+  const issue = { ingredient_id: ING, key: 'invoice:bad-line', reason: 'invoice_conversion_required' };
+  const result = assess(input({ conversionIssues: [issue] }));
+  assert.equal(risk(result, 20).status, 'unavailable');
+  assert.equal(risk(result, 20).remaining_qty, 30);
+  assert.equal(result.visible_items.length, 0);
+
+  const noStock = assess(input({ batches: [], conversionIssues: [issue] }));
+  assert.equal(noStock.needs_review[0].issue_key, issue.key);
+  assert.equal(noStock.needs_review[0].reason, issue.reason);
+});

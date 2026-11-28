@@ -54,9 +54,12 @@ const money = (n) => "$" + Math.round(n || 0).toLocaleString();
    each rec's title against the real menu item (exact, then substring
    fallback) to build the recipe view and cover-margin figure. */
 function toTickets(recs, wasteRisk, menuItems, trust = false, wasteAssessment) {
+  const incomplete = new Set((wasteRisk || [])
+    .filter(row => row.inventoryIncomplete).map(row => row.ingredientId));
   const riskRows = (wasteRisk || [])
     .filter(
       (w) =>
+        !w.inventoryIncomplete &&
         Number.isFinite(w.daysLeft) &&
         w.daysLeft <= 7 &&
         Number(w.remainingQty) > 0
@@ -71,10 +74,11 @@ function toTickets(recs, wasteRisk, menuItems, trust = false, wasteAssessment) {
   );
 
   return (recs || []).slice(0, 3).map((r, i) => {
-    const projectedBatches = projectedWasteForSavedTicket(wasteAssessment, r.wasteInput);
+    const relaxed = !!r.relaxationStep;
+    const projectedBatches = relaxed ? [] : projectedWasteForSavedTicket(wasteAssessment, r.wasteInput);
     const projectedByIngredient = new Map();
     for (const batch of projectedBatches || []) {
-      if (!projectedByIngredient.has(batch.ingredientId)) {
+      if (!incomplete.has(batch.ingredientId) && !projectedByIngredient.has(batch.ingredientId)) {
         projectedByIngredient.set(batch.ingredientId, batch);
       }
     }
@@ -133,7 +137,7 @@ function toTickets(recs, wasteRisk, menuItems, trust = false, wasteAssessment) {
       }
     }
 
-    const financials = item ? dashboardDishFinancials(item, { sample: trust }) : null;
+    const financials = item && !relaxed ? dashboardDishFinancials(item, { sample: trust }) : null;
     const coverMargin = financials?.contribution ?? null;
     const aiMargin = r.margin != null && !isNaN(parseFloat(r.margin)) ? parseFloat(r.margin) : null;
     const marginVal = financials?.marginPct ?? (trust ? aiMargin : null);
@@ -220,7 +224,7 @@ function toWaste(wasteRisk) {
             : JSON.stringify([w.name, w.invoiceId, w.deliveryDate]),
         name: w.name,
         qty: qty ? qty + " remaining" : "",
-        left: dl <= 0 ? "Use today" : dl === 1 ? "1 day left" : dl + " days left",
+        left: w.inventoryIncomplete ? "Estimate incomplete" : dl <= 0 ? "Use today" : dl === 1 ? "1 day left" : dl + " days left",
         tone: dl <= 1 ? "today" : dl <= 2 ? "soon" : "ok",
         pct: w.shelfLife ? Math.max(0, Math.min(100, Math.round(((w.shelfLife - dl) / w.shelfLife) * 100))) : 50,
       };
@@ -497,6 +501,7 @@ export default function DashboardPage() {
     confidence: r.confidence || null,
     urgency: r.urgency || null,
     wasteInput: r.waste_input || null,
+    relaxationStep: r.relaxation_step || null,
   });
   const { data: recData, error: recError, mutate: reloadRecs } = useSWR(
     restaurantId ? ["recs", restaurantId, tourActive] : null,

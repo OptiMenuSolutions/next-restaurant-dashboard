@@ -4,6 +4,8 @@ import { allRows } from '../../../lib/pos/usageServer';
 import { runUsage } from '../../../lib/pos/runUsage';
 import { convertIngredientQuantity } from '../../../lib/ingredientUnitConversions';
 import { normalizeUnit } from '../../../lib/standardizedUnits';
+import { readOpenInventoryConversionIssues } from '../../../lib/inventoryConversionIssues.js';
+import { rebuildCurrentInventory } from '../../../lib/currentInventory.js';
 
 export const config = { maxDuration: 300 };
 
@@ -39,7 +41,7 @@ const ORDER = {
 // Every recipe unit that does not match its ingredient's inventory unit,
 // with the number currently used and where that number came from.
 async function conversionRows(restaurantId) {
-  const [ingredients, aiRows, menus, rules, result] = await Promise.all([
+  const [ingredients, aiRows, menus, rules, result, inventoryIssues] = await Promise.all([
     allRows(() => db
       .from('ingredients')
       .select(
@@ -82,6 +84,7 @@ async function conversionRows(restaurantId) {
       .select('report')
       .eq('restaurant_id', restaurantId)
       .maybeSingle(),
+    readOpenInventoryConversionIssues(db, restaurantId),
   ]);
 
   const byId = new Map(ingredients.map((row) => [row.id, row]));
@@ -114,7 +117,7 @@ async function conversionRows(restaurantId) {
     const key = `${ingredient.id}:${from}`;
 
     if (!pairs.has(key)) {
-      pairs.set(key, { ingredient, from, to, dishes: new Set(), waiting: 0 });
+      pairs.set(key, { ingredient, from, to, dishes: new Set(), waiting: 0, inventoryIssues: [] });
     }
 
     if (dish) pairs.get(key).dishes.add(dish);
@@ -162,8 +165,14 @@ async function conversionRows(restaurantId) {
     if (pair) pair.waiting++;
   }
 
+  for (const issue of inventoryIssues) {
+    const pair = add(byId.get(issue.ingredient_id), [issue.from_unit], null);
+    if (pair && pair.to === unitName(issue.to_unit)) pair.inventoryIssues.push(issue);
+  }
+
+
   return [...pairs.values()]
-    .flatMap(({ ingredient, from, to, dishes, waiting }) => {
+    .flatMap(({ ingredient, from, to, dishes, waiting, inventoryIssues }) => {
       const converted = convertIngredientQuantity(1, from, to, ingredient);
 
       // Plain unit math (lb to oz and so on): nothing to set.
@@ -207,6 +216,7 @@ async function conversionRows(restaurantId) {
         dishes: names.slice(0, 6),
         dish_count: names.length,
         waiting,
+        inventory_issues: inventoryIssues,
       }];
     })
     .sort((a, b) =>
@@ -267,6 +277,9 @@ export default withAdminAuth(async function handler(req, res) {
 
     try {
       usage = await runUsage(db, restaurantId);
+      if (!usage.applied && !usage.error) {
+        await rebuildCurrentInventory(db, restaurantId);
+      }
     } catch (error) {
       usage = { error: error.message };
     }

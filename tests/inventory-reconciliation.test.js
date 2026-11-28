@@ -160,10 +160,12 @@ test('replaying identical counts and adjustments gives identical lot balances', 
   assert.deepEqual(replayInventory(f, options), replayInventory(f, options));
 });
 
-test('unsupported delivered count-to-weight conversion requires review', () => {
+test('unsupported delivered count-to-weight conversion excludes only the affected line', () => {
   const f = inventoryFixture();
   f.items[0].unit = 'can';
-  assert.throws(() => replayInventory(f), /Cannot convert invoice delivery/);
+  const rows = replayInventory(f);
+  assert.ok(rows.length > 0);
+  assert.equal(rows.some(row => row.invoiceItemId === f.items[0].id), false);
 });
 
 test('a future unsupported purchase does not affect present stock', () => {
@@ -178,4 +180,15 @@ test('configured frozen storage changes estimated shelf life without changing qu
     new Date(`${f.today}T12:00:00`), { poultry: true });
   assert.equal(lot(rows, f, 0).remainingQty, 8);
   assert.equal(lot(rows, f, 0).daysLeft, 266);
+});
+
+test('a recipe conversion issue also skips only that portion during count replay', () => {
+  const f = inventoryFixture();
+  const parts = f.menu.menu_item_components[0].component_ingredients;
+  parts.push({ ...parts[0], id: 'unconvertible-recipe-line', unit: 'can' });
+  const rows = replayInventory(f, {
+    counts: [f.count(20, 'before_opening')],
+    sales: [...f.sales, todaySale(f)],
+  });
+  assert.equal(quantity(rows), 14);
 });

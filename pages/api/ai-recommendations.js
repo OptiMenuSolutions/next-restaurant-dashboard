@@ -19,7 +19,9 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
 import { logAiUsage } from '../../lib/logAiUsage';
-import { loadCurrentInventory } from '../../lib/currentInventory';
+import { loadCurrentInventory, readAllInventoryRows } from '../../lib/currentInventory';
+import { readOpenInventoryConversionIssues } from '../../lib/inventoryConversionIssues.js';
+import { fillDishTickets, recommendationHistory } from '../../lib/ai/fillDishTickets.js';
 import { calculateVerifiedIngredientCost } from '../../lib/verifiedIngredientCost';
 import { requireActiveSubscription } from '../../lib/requireActiveSubscription';
 import { buildWeightedPrompt } from '../../lib/ai/prompts/weightedTonightsDish';
@@ -51,7 +53,7 @@ const EXCLUDED_CATEGORY_KEYWORDS = [
 ];
 
 function isEntreeCategory(category) {
-  if (!category) return false;
+  if (!category?.trim()) return false;
   const lower = category.toLowerCase();
   return !EXCLUDED_CATEGORY_KEYWORDS.some(kw => lower.includes(kw));
 }
@@ -84,6 +86,7 @@ async function getExpiringIngredients(restaurantId) {
   return inventory
     .filter(
       (r) =>
+        !r.inventoryIncomplete &&
         r.remainingQty > 0 &&
         Number.isFinite(r.daysLeft) &&
         r.daysLeft <= 5 &&
@@ -111,8 +114,7 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
   const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
 
-  const [menuResult, salesResult, legacyExpiringIngredients] = await Promise.all([
-    supabase
+  const activeMenu = () => supabase
       .from('menu_items')
       .select(`
         id, name, description, price, cost, category,
@@ -136,9 +138,10 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
         )
       `)
       .eq('restaurant_id', restaurantId)
-      .is('archived_at', null)
-      .not('price', 'is', null)
-      .limit(200),
+      .is('archived_at', null);
+
+  const [menuResult, salesResult, legacyExpiringIngredients] = await Promise.all([
+    activeMenu().not('price', 'is', null).limit(200),
 
     supabase
       .from('pos_sales')
@@ -151,6 +154,7 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
     projectedBatches === null ? getExpiringIngredients(restaurantId) : null,
   ]);
 
+  if (menuResult.error) throw menuResult.error;
   const menuItems = menuResult.data || [];
   const sales = salesResult.data || [];
   const expiringIngredients = projectedBatches === null
@@ -164,8 +168,7 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
     salesLast7[key] = (salesLast7[key] || 0) + parseFloat(s.quantity_sold || 0);
   }
 
-  const entreeItems = menuItems.filter(isEligibleRecommendationDish);
-  const enriched = entreeItems.map(item => {
+  const enrich = (items, forFallback = false) => items.map(item => {
     const price = parseFloat(item.price || 0);
     if (price === 0) return null;
 
@@ -252,38 +255,43 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
       price,
       margin: margin != null ? Math.round(margin * 10) / 10 : null,
       marginDollars: marginDollars != null ? Math.round(marginDollars * 100) / 100 : null,
-      category: item.category || 'Other',
+      category: forFallback ? item.category : item.category || 'Other',
+      hasRecipe: lines.some(line => line.ingredients?.id && Number(line.quantity) > 0 && line.unit),
       qty7d,
       expiringIngredients: expiringInThisDish,
     };
   }).filter(Boolean);
 
-  return { enriched, expiringIngredients, menuItems };
+  const enriched = enrich(menuItems.filter(isEligibleRecommendationDish));
+  const loadFallbackMenu = async () => {
+    const menu = await readAllInventoryRows(
+      () => activeMenu().order('id', { ascending: true }),
+      'active dishes for recommendation fallback'
+    );
+    const candidates = enrich(menu, true).map(item => ({
+      ...item,
+      normalCategory: isEligibleRecommendationDish(item),
+      expiringIngredients: item.expiringIngredients.filter(hasUsableWasteDate),
+    }));
+    return { menu, candidates };
+  };
+
+  return { enriched, expiringIngredients, menuItems, loadFallbackMenu };
 }
 
 // ─── Fetch recent recommendation history ──────────────────────────────────────
 async function getRecentHistory(restaurantId, currentDate) {
-  const fiveDaysAgo = new Date();
-  fiveDaysAgo.setDate(fiveDaysAgo.getDate() - 5);
-  const fromDate = fiveDaysAgo.toISOString().split('T')[0];
-
-  const { data } = await supabase
+  const fromDate = new Date(Date.parse(currentDate) - 5 * 86_400_000).toISOString().slice(0, 10);
+  const { data, error } = await supabase
     .from('ai_recommendations')
     .select('generated_date, recommendations')
     .eq('restaurant_id', restaurantId)
     .gte('generated_date', fromDate)
-    .neq('generated_date', currentDate)
+    .lt('generated_date', currentDate)
     .order('generated_date', { ascending: false });
 
-  if (!data?.length) return [];
-
-  const history = [];
-  for (const row of data) {
-    for (const rec of (row.recommendations || [])) {
-      if (rec.title) history.push({ date: row.generated_date, title: rec.title });
-    }
-  }
-  return history;
+  if (error) throw error;
+  return recommendationHistory(data || []);
 }
 
 // ─── Core generation logic (shared with cron) ─────────────────────────────────
@@ -314,63 +322,29 @@ export async function generateForRestaurant(
   }
 
 
-  // Avoid unnecessary Claude calls when today's saved tickets
-  // are already locked. The save RPC enforces the final check.
-  // Recommendation Lab dry runs are exempt.
+  let saved = [];
   if (!dryRun) {
-    const { data, error } = await supabase.rpc(
-      'check_daily_recommendation_lock',
-      {
-        p_restaurant_id: restaurantId,
-        p_generated_date: currentDate,
-      }
-    );
-
-    if (error) {
-      throw new Error(`Could not check recommendation lock: ${error.message}`);
-    }
-
-    const result = data?.[0];
-
-    if (!result) {
-      throw new Error('Recommendation lock check returned no result');
-    }
-
-    if (result.locked) {
-      const tapCount = Number(result.tap_count || 0);
-      const firstTapAt = result.first_tap_at;
-
-      const firstTap = firstTapAt
-        ? new Date(firstTapAt).toLocaleString('en-US', {
-            timeZone: 'America/New_York',
-            dateStyle: 'short',
-            timeStyle: 'short',
-          })
-        : 'unknown';
-
-      const lockError = new Error(
-        `Recommendations are locked for today. ` +
-        `${tapCount} NFC tap(s) recorded. First tap: ${firstTap} ET.`
-      );
-
-      lockError.code = 'RECOMMENDATIONS_LOCKED';
-      lockError.tapCount = tapCount;
-      lockError.firstTapAt = firstTapAt;
-
-      throw lockError;
-    }
+    const { data, error } = await supabase.from('ai_recommendations')
+      .select('recommendations').eq('restaurant_id', restaurantId)
+      .eq('generated_date', currentDate).maybeSingle();
+    if (error) throw error;
+    saved = data?.recommendations ?? [];
+    if (saved.length >= 3) return saved;
   }
 
   const observedAt = new Date().toISOString();
-  const actualWaste = await readRecommendationWaste(supabase, restaurantId, currentDate, observedAt);
+  const incomplete = new Set((await readOpenInventoryConversionIssues(supabase, restaurantId))
+    .map(issue => issue.ingredient_id));
+  const actualWaste = await readRecommendationWaste(supabase, restaurantId, currentDate, observedAt, { incomplete });
   const { input: wasteInput, batches: projectedBatches } = actualWaste;
   let enriched = [];
   let expiringIngredients = [];
   let menuItems = null;
+  let loadFallbackMenu;
   let history = [];
 
   try {
-    [{ enriched, expiringIngredients, menuItems }, history] = await Promise.all([
+    [{ enriched, expiringIngredients, menuItems, loadFallbackMenu }, history] = await Promise.all([
       loadRestaurantContext(restaurantId, projectedBatches),
       getRecentHistory(restaurantId, currentDate),
     ]);
@@ -1874,79 +1848,63 @@ Return ONLY valid JSON in this format:
   }
 
   
-  // Never save an incomplete nightly briefing.
-  if (validRecommendations.length !== 3) {
-    throw new Error(
-      `Only ${validRecommendations.length} of 3 valid recommendations ` +
-      `could be generated for ${restaurantId}`
-    );
+  const savedTitles = new Set(saved.map(ticket => ticket.title.trim().toLowerCase()));
+  const openSlots = 3 - saved.length;
+  const normalCount = validRecommendations.filter(ticket =>
+    !savedTitles.has(ticket.title.trim().toLowerCase())
+  ).length;
+
+  if (!loadFallbackMenu && normalCount < openSlots) {
+    throw new Error('Could not load the restaurant menu for recommendation fallback.');
   }
 
-  const recommendationsWithWasteInput = validRecommendations.map(rec => ({ ...rec, waste_input: wasteInput }));
+  const fallback = normalCount < openSlots ? await loadFallbackMenu() : { menu: [], candidates: [] };
+  const { tickets, summary } = fillDishTickets({
+    saved, normal: validRecommendations, ...fallback, history, day: currentDate,
+    scoringConfig: scoring.config,
+  });
+  let recommendationsWithWasteInput = [...saved, ...tickets.map((ticket, index) => ({
+    ...ticket, priority: saved.length + index + 1, waste_input: wasteInput,
+  }))];
+  if (diagnostics) diagnostics.relaxations = summary.steps;
 
-  // Save only during normal generation, never during a dry run.
-  // Once an NFC tag has been tapped, today's recommendations are locked.
   if (!dryRun) {
     let shadow = null;
     try {
       shadow = await collectRecommendationWasteEvidence({
         db: supabase, restaurantId, serviceDate: currentDate, observedAt,
         actual: actualWaste, ingredients: usableExpiringIngredients, menuItems,
-        loadLegacy: getExpiringIngredients,
+        loadLegacy: getExpiringIngredients, incomplete,
       });
     } catch (error) {
       console.warn('[recommendation-waste] Shadow evidence unavailable:', restaurantId, error.code || 'READ_FAILED');
     }
-    const { data, error } = await supabase.rpc(
-      'save_daily_recommendations_with_waste_evidence',
-      {
-        p_restaurant_id: restaurantId,
-        p_generated_date: currentDate,
-        p_recommendations: recommendationsWithWasteInput,
-        p_evidence: shadow,
-      }
-    );
 
-    if (error) {
-      console.error(
-        `[ai-recommendations] Cache write error for ${restaurantId}:`,
-        error.message
-      );
-      throw new Error(`Could not save recommendations: ${error.message}`);
-    }
-
-    const result = data?.[0];
-
-    if (!result) {
-      throw new Error('Recommendation save returned no result');
-    }
-
-    if (result.locked) {
-      const tapCount = Number(result.tap_count || 0);
-      const firstTap = result.first_tap_at
-        ? new Date(result.first_tap_at).toLocaleString('en-US', {
-            timeZone: 'America/New_York',
-            dateStyle: 'short',
-            timeStyle: 'short',
-          })
-        : 'unknown';
-
-      const lockError = new Error(
-        `Recommendations are locked for today. ` +
-        `${tapCount} NFC tap(s) recorded. First tap: ${firstTap} ET.`
-      );
-
-      lockError.code = 'RECOMMENDATIONS_LOCKED';
-      lockError.tapCount = tapCount;
-      lockError.firstTapAt = result.first_tap_at;
-
-      throw lockError;
-    }
-
-    if (!result.saved) {
+    const { data, error } = await supabase.rpc('append_daily_dish_tickets', {
+      target: restaurantId, day: currentDate,
+      candidates: recommendationsWithWasteInput.slice(saved.length),
+      summary: { ...summary, observed_at: observedAt },
+      evidence: shadow,
+    });
+    if (error) throw error;
+    if (!Array.isArray(data?.recommendations)) {
       throw new Error('Recommendation save was not confirmed');
     }
+
+    recommendationsWithWasteInput = data.recommendations;
+    if (data.alert_short) {
+      await sendCronAlert(
+        "Tonight's Dish — short menu",
+        `Saved ${data.recommendations.length} of 3 tickets for restaurant ${restaurantId} on ${currentDate}.`,
+        [
+          `Already saved: ${summary.existing}`,
+          `Normal picks available for open slots: ${summary.normal}`,
+          ...summary.steps.map(step => `${step.step}: ${step.eligible} eligible, ${step.added} added`),
+        ]
+      );
+    }
   }
+
 
   const generationSummary = {
     restaurantId,
@@ -1955,7 +1913,8 @@ Return ONLY valid JSON in this format:
     claudeCalls: totalClaudeCalls,
     inputTokens: totalInputTokens,
     outputTokens: totalOutputTokens,
-    recommendationCount: validRecommendations.length,
+    recommendationCount: recommendationsWithWasteInput.length,
+    relaxations: summary.steps,
     wasteInput,
   };
 
@@ -1998,7 +1957,7 @@ Return ONLY valid JSON in this format:
 
   console.info('[ai-recommendations] Generation summary:', generationSummary);
 
-  if (claudeFailure && !dryRun) {
+  if (claudeFailure && !dryRun && recommendationsWithWasteInput.length === 3 && !saved.length) {
     try {
       await sendCronAlert(
         "Tonight's Dish — Claude fallback",

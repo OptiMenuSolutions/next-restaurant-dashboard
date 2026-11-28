@@ -10,6 +10,8 @@ const reasons = {
   missing_ingredient_unit: "Ingredient unit unavailable",
   missing_inventory_unit: "Stock unit unavailable",
   inventory_conversion_required: "Stock unit conversion needed",
+  invoice_conversion_required: "Invoice unit conversion needed",
+  recipe_usage_conversion_required: "Recipe usage unit conversion needed",
   baseline_reassessment_required: "Batch changes need reassessment",
   frozen_unit_requires_reassessment: "Unit change needs reassessment",
   frozen_coverage_missing: "Saved demand coverage is incomplete",
