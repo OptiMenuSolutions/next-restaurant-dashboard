@@ -92,7 +92,7 @@ html[data-om-theme="dark"] [style*="background: var(--accent,"]{color:#0e1516 !i
 const MONO = "'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace";
 const SANS = "'Manrope',system-ui,-apple-system,sans-serif";
 
-const TONE = { today: "var(--red)", soon: "var(--amber)", ok: "var(--accent)" };
+const TONE = { today: "var(--red)", soon: "var(--amber)", ok: "var(--accent)", neutral: "var(--muted)" };
 
 const STAT_TONE = { ok: "var(--text)", warn: "var(--amber)", bad: "var(--red)" };
 

@@ -1,7 +1,8 @@
 // pages/api/admin/restaurant/[id]/action.js
 // POST { action: 'note', body }       adds a note to the restaurant
 // POST { action: 'delete-note', noteId }
-// POST { action: 'run-dish' }         fills open slots in today's Tonight's Dish
+// POST { action: 'run-dish' }         replaces today's tickets before the first NFC tap
+//                                     and fills open slots after it.
 // POST { action: 'delete-test-account', confirm }
 //                                     cancels the Stripe subscription, deletes
 //                                     the Stripe customer, then purges the
@@ -53,7 +54,9 @@ export default async function handler(req, res) {
       const estDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
       const currentDate = estDate.toISOString().split('T')[0];
       const dayOfWeek = estDate.toLocaleDateString('en-US', { weekday: 'long' });
-      const recs = await generateForRestaurant(r.id, currentDate, dayOfWeek);
+      const recs = await generateForRestaurant(r.id, currentDate, dayOfWeek, {
+        replaceBeforeTapBy: admin.user.id,
+      });
       await log('Ran Tonight’s Dish by hand', { picks: recs.map((x) => x.title) });
       return res.status(200).json({ ok: true, picks: recs.map((x) => x.title) });
     } catch (e) {

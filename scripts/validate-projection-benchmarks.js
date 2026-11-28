@@ -208,6 +208,33 @@ before(async () => {
     ));
   }
 
+  // The launch migrations extend these pre-existing application objects.
+  q(`alter table public.ai_recommendations alter column id set default gen_random_uuid();
+    alter table public.ai_recommendations add unique(restaurant_id, generated_date);
+    alter table public.ai_recommendations add column type text;
+    create table public.nfc_tag_taps(restaurant_id uuid, tapped_at timestamptz);
+    grant select on public.nfc_tag_taps to service_role;
+    grant insert, update on public.ai_recommendations to service_role;
+
+    create table public.current_inventory(restaurant_id uuid, ingredient_id uuid);
+    grant all on public.current_inventory to service_role;
+    create function public.commit_inventory_build(uuid,uuid,jsonb,jsonb)
+    returns jsonb language plpgsql set search_path='' as $$
+    begin
+      delete from public.current_inventory where restaurant_id = $1;
+      insert into public.current_inventory(restaurant_id, ingredient_id)
+      select $1, (value->>'ingredient_id')::uuid from jsonb_array_elements($3);
+      return jsonb_build_object('rows', jsonb_array_length($3));
+    end $$;`);
+
+  for (const migration of [
+    '20261128194943_preserve_daily_dish_tickets.sql',
+    '20261128194944_isolate_inventory_conversion_issues.sql',
+    '20261128204112_admin_dish_replace_before_tap.sql',
+  ]) {
+    q(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
+  }
+
   q(`
     insert into public.profiles(id,role) values('${id(99)}','admin');
     insert into public.restaurants(

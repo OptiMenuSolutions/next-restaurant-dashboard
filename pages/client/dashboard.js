@@ -225,7 +225,7 @@ function toWaste(wasteRisk) {
         name: w.name,
         qty: qty ? qty + " remaining" : "",
         left: w.inventoryIncomplete ? "Estimate incomplete" : dl <= 0 ? "Use today" : dl === 1 ? "1 day left" : dl + " days left",
-        tone: dl <= 1 ? "today" : dl <= 2 ? "soon" : "ok",
+        tone: w.inventoryIncomplete ? "neutral" : dl <= 1 ? "today" : dl <= 2 ? "soon" : "ok",
         pct: w.shelfLife ? Math.max(0, Math.min(100, Math.round(((w.shelfLife - dl) / w.shelfLife) * 100))) : 50,
       };
     });

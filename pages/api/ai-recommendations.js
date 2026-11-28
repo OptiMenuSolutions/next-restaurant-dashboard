@@ -299,7 +299,7 @@ export async function generateForRestaurant(
   restaurantId,
   currentDate,
   dayOfWeek,
-  { dryRun = false, diagnostics = null, scoringConfig = null } = {}
+  { dryRun = false, diagnostics = null, scoringConfig = null, replaceBeforeTapBy = null } = {}
 ) {
   const recordDiagnostic = (stage, outcome, reason, dish = null) => {
     if (!diagnostics) return;
@@ -323,7 +323,7 @@ export async function generateForRestaurant(
 
 
   let saved = [];
-  if (!dryRun) {
+  if (!dryRun && !replaceBeforeTapBy) {
     const { data, error } = await supabase.from('ai_recommendations')
       .select('recommendations').eq('restaurant_id', restaurantId)
       .eq('generated_date', currentDate).maybeSingle();
@@ -1867,6 +1867,7 @@ Return ONLY valid JSON in this format:
     ...ticket, priority: saved.length + index + 1, waste_input: wasteInput,
   }))];
   if (diagnostics) diagnostics.relaxations = summary.steps;
+  let savedNewTickets = 0;
 
   if (!dryRun) {
     let shadow = null;
@@ -1880,24 +1881,28 @@ Return ONLY valid JSON in this format:
       console.warn('[recommendation-waste] Shadow evidence unavailable:', restaurantId, error.code || 'READ_FAILED');
     }
 
-    const { data, error } = await supabase.rpc('append_daily_dish_tickets', {
+    const args = {
       target: restaurantId, day: currentDate,
       candidates: recommendationsWithWasteInput.slice(saved.length),
       summary: { ...summary, observed_at: observedAt },
       evidence: shadow,
-    });
+    };
+    const { data, error } = replaceBeforeTapBy
+      ? await supabase.rpc('save_admin_daily_dish_tickets', { ...args, actor: replaceBeforeTapBy })
+      : await supabase.rpc('append_daily_dish_tickets', args);
     if (error) throw error;
     if (!Array.isArray(data?.recommendations)) {
       throw new Error('Recommendation save was not confirmed');
     }
 
     recommendationsWithWasteInput = data.recommendations;
+    savedNewTickets = data.added;
     if (data.alert_short) {
       await sendCronAlert(
         "Tonight's Dish — short menu",
         `Saved ${data.recommendations.length} of 3 tickets for restaurant ${restaurantId} on ${currentDate}.`,
         [
-          `Already saved: ${summary.existing}`,
+          `Already saved: ${data.recommendations.length - savedNewTickets}`,
           `Normal picks available for open slots: ${summary.normal}`,
           ...summary.steps.map(step => `${step.step}: ${step.eligible} eligible, ${step.added} added`),
         ]
@@ -1957,7 +1962,7 @@ Return ONLY valid JSON in this format:
 
   console.info('[ai-recommendations] Generation summary:', generationSummary);
 
-  if (claudeFailure && !dryRun && recommendationsWithWasteInput.length === 3 && !saved.length) {
+  if (claudeFailure && savedNewTickets === 3) {
     try {
       await sendCronAlert(
         "Tonight's Dish — Claude fallback",
@@ -2074,18 +2079,6 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.error('[ai-recommendations] Error:', err);
-
-    if (err.code === 'RECOMMENDATIONS_LOCKED') {
-      return res.status(409).json({
-        recommendations: [],
-        cached: false,
-        error: err.message,
-        code: 'RECOMMENDATIONS_LOCKED',
-        locked: true,
-        tapCount: err.tapCount,
-        firstTapAt: err.firstTapAt,
-      });
-    }
 
     return res.status(503).json({
       recommendations: [],

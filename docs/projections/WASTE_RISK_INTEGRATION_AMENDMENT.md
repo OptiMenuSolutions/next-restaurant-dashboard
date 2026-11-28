@@ -294,3 +294,11 @@ audit, refreshed legacy card, next generation's switch_off source and
 continued background assessments. Check issued staff briefings under
 the existing cache and NFC lock. Rollback needs no deploy. Local
 scheduling for Tonight's Dish remains a separate follow-up.
+
+### Post-launch RPC cleanup audit
+
+- `public.check_daily_recommendation_lock(uuid,date)`. Check deployed
+  callers before retiring the preflight lock reader.
+- `public.save_daily_recommendations_with_waste_evidence(uuid,date,jsonb,jsonb)`.
+  Check deployed callers and migrate the compatibility checks in
+  `scripts/validate-waste-risk-storage.js` before retiring the legacy writer.

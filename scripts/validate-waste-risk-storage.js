@@ -9,7 +9,6 @@ import { readWasteAssessment } from '../lib/wasteAssessmentReader.js';
 import { assessProjectedWasteRisk } from '../lib/wasteRiskProjection.js';
 import { projectionCalibrationKey } from '../lib/projections/settings.js';
 import { shiftProjectionDate as shift } from '../lib/projections/businessTime.js';
-import { readFileSync } from 'node:fs';
 import { fillDishTickets, recommendationHistory } from '../lib/ai/fillDishTickets.js';
 
 const id = n => `91000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -898,13 +897,8 @@ test('Dish evidence moves out of saved tickets and respects the existing NFC loc
   assert.deepEqual(stored('2026-01-01'), [{ title: 'Migrated', waste_input: { mode: 'legacy' } }]);
 
   // Match the deployed save RPC's lock, upsert and return contract.
-  q(`alter table public.ai_recommendations alter column id set default gen_random_uuid();
-    alter table public.ai_recommendations add unique(restaurant_id, generated_date);
-    alter table public.restaurants add column nfc_token uuid;
+  q(`alter table public.restaurants add column nfc_token uuid;
     update public.restaurants set nfc_token = '${token}', deactivated_at = null where id='${tenant}';
-    create table public.nfc_tag_taps(restaurant_id uuid, tapped_at timestamptz);
-    grant select on public.nfc_tag_taps to service_role;
-    grant insert, update on public.ai_recommendations to service_role;
 
     create function public.save_daily_recommendations(
       p_restaurant_id uuid, p_generated_date date, p_recommendations jsonb
@@ -988,8 +982,7 @@ test('daily dish appends are serialized and feature picks reach projection treat
   });
   assert.equal(tickets[0].title, name);
 
-  q(`alter table public.ai_recommendations add column type text;
-    insert into public.restaurants(id,name,operational_timezone) values ('${tenant}','Launch fixture','UTC');
+  q(`insert into public.restaurants(id,name,operational_timezone) values ('${tenant}','Launch fixture','UTC');
     insert into public.ai_recommendations(restaurant_id,generated_date,recommendations) values
       ('${tenant}','${today}',${lit([prior])});
     insert into public.nfc_tag_taps values ('${tenant}','${today}T14:00:00Z');
@@ -1002,7 +995,6 @@ test('daily dish appends are serialized and feature picks reach projection treat
     insert into public.projection_nightly_dish_facts(restaurant_id,business_date,dish_id,units,source_revision)
       select '${tenant}','${today}',id,6,'test' from public.projection_dishes where menu_item_id='${menuId}';`);
   const dishId = q(`select id from public.projection_dishes where menu_item_id='${menuId}';`);
-  q(readFileSync(new URL('../supabase/migrations/20261128194943_preserve_daily_dish_tickets.sql', import.meta.url), 'utf8'));
 
   const call = (candidates, day = today) =>
     `select public.append_daily_dish_tickets('${tenant}','${day}',${lit(candidates)},'{}',null)`;
@@ -1043,18 +1035,6 @@ test('inventory issue commit deduplicates alerts, resolves repaired lines and pr
   };
   const recipe = { key: 'recipe:1', reason: 'recipe_usage_conversion_required', ingredient_id: ingredient };
 
-  q(`create table public.current_inventory(restaurant_id uuid, ingredient_id uuid);
-    grant all on public.current_inventory to service_role;
-    create function public.commit_inventory_build(uuid,uuid,jsonb,jsonb)
-    returns jsonb language plpgsql set search_path='' as $$
-    begin
-      delete from public.current_inventory where restaurant_id = $1;
-      insert into public.current_inventory(restaurant_id, ingredient_id)
-      select $1, (value->>'ingredient_id')::uuid from jsonb_array_elements($3);
-      return jsonb_build_object('rows', jsonb_array_length($3));
-    end $$;`);
-
-  q(readFileSync(new URL('../supabase/migrations/20261128194944_isolate_inventory_conversion_issues.sql', import.meta.url), 'utf8'));
   const rpc = issues => `select public.commit_inventory_build_with_conversion_issues(
     '${tenant}', '${line}', ${lit([{ ingredient_id: ingredient }])}, null, ${lit(issues)});`;
   const rebuild = issues => JSON.parse(q(`set role service_role; ${rpc(issues)}`));
@@ -1075,4 +1055,61 @@ test('inventory issue commit deduplicates alerts, resolves repaired lines and pr
   q(`select public.purge_restaurant('${tenant}');`);
   assert.equal(q(`select count(*) from public.inventory_conversion_issues where restaurant_id='${tenant}';`), '0');
   assert.equal(q(`select count(*) from projection_private.dish_generation_days where restaurant_id='${tenant}';`), '0');
+});
+
+test('admin replacement checks the first NFC tap under the shared lock and then appends', async () => {
+  const tenant = id(9920);
+  const admin = '20000000-0000-4000-8000-000000000099';
+  const day = '2026-11-28';
+  const original = { title: 'Original', priority: 1 };
+  const full = [original, { title: 'Second', priority: 2 }, { title: 'Third', priority: 3 }];
+  q(`insert into public.restaurants(id,name,operational_timezone) values ('${tenant}','Admin Dish fixture','UTC');
+    insert into public.ai_recommendations(restaurant_id,generated_date,recommendations)
+    values ('${tenant}','${day}',${lit(full)});`);
+
+  const call = (candidates, actor = admin, evidence = null) =>
+    `select public.save_admin_daily_dish_tickets('${tenant}','${day}',${lit(candidates)},'{}',${lit(evidence)},'${actor}')`;
+  const append = candidates =>
+    `select public.append_daily_dish_tickets('${tenant}','${day}',${lit(candidates)},'{}',null)`;
+  const saved = () => JSON.parse(q(`select recommendations from public.ai_recommendations
+    where restaurant_id='${tenant}' and generated_date='${day}';`));
+  const asService = sql => JSON.parse(q(`set role service_role; ${sql};`));
+
+  bad(`set role authenticated; ${call([{ title: 'Denied' }])};`, /permission denied/);
+  bad(`set role service_role; ${call([{ title: 'Denied' }], tenant)};`, /requires an administrator/);
+  assert.deepEqual(asService(append([{ title: 'Cron' }])).recommendations, full);
+  assert.deepEqual(asService(call([])).recommendations, full);
+
+  const replacement = [{ title: 'New briefing', waste_input: { mode: 'legacy' } }];
+  const prefix = [{ ...replacement[0], priority: 1 }];
+  const evidence = { observed_at: `${day}T14:00:00Z`, marker: 'before tap' };
+  assert.deepEqual(asService(call(replacement, admin, evidence)).recommendations, prefix);
+  assert.deepEqual(saved(), prefix);
+
+  const { localBin, localPsql, localDir, container } = projectionTestConnection();
+  const run = sql => promisify(execFile)(localBin ? localPsql : 'docker', [
+    ...(localBin ? ['-h', localDir, '-p', '55462'] : ['exec', container, 'psql']),
+    '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', sql,
+  ], { encoding: 'utf8', timeout: 30_000 });
+
+  const lockKey = `hashtextextended('${tenant}', 0)`;
+  const tap = run(`begin; select pg_advisory_xact_lock(${lockKey});
+    insert into public.nfc_tag_taps values ('${tenant}', '${day}T14:01:00Z');
+    select pg_sleep(0.6); commit;`);
+
+  try {
+    let tapHoldsLock = false;
+    for (let attempt = 0; attempt < 15 && !tapHoldsLock; attempt++) {
+      tapHoldsLock = q(`select not pg_try_advisory_xact_lock(${lockKey});`) === 't';
+    }
+    assert.equal(tapHoldsLock, true);
+    await run(`set role service_role; ${call([...replacement, { title: 'Added A' }, { title: 'Added B' }])};`);
+  } finally {
+    await tap;
+  }
+
+  assert.deepEqual(saved(), [...prefix, { title: 'Added A', priority: 2 }, { title: 'Added B', priority: 3 }]);
+  assert.equal(q(`select evidence->>'marker' from projection_private.waste_dish_evidence
+    where restaurant_id='${tenant}' and generated_date='${day}';`), 'before tap');
+  assert.deepEqual(asService(call([{ title: 'Too late' }])).recommendations, saved());
 });
