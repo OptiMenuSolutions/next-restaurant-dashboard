@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CardElement, useStripe, useElements } from "@stripe/react-stripe-js";
 
 /**
@@ -34,6 +34,8 @@ import { CardElement, useStripe, useElements } from "@stripe/react-stripe-js";
  *                   "Return to billing" link target.
  *   NavLink
  */
+
+const CARD_FIELD_TIMEOUT_MS = 12_000;
 
 function friendlyCardError(stripeError) {
   switch (stripeError.code) {
@@ -77,6 +79,31 @@ export default function CheckoutScreen({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null); // { last4 }
+  const [cardField, setCardField] = useState({ attempt: 0, status: "loading" });
+  const { attempt, status: cardStatus } = cardField;
+
+  useEffect(() => {
+    if (cardStatus !== "loading") return;
+
+    // A blocked iframe may never send a Stripe load error.
+    const timeout = setTimeout(() => {
+      setCardField(current => {
+        if (current.attempt !== attempt || current.status !== "loading") return current;
+        return { attempt, status: "failed" };
+      });
+    }, CARD_FIELD_TIMEOUT_MS);
+
+    return () => clearTimeout(timeout);
+  }, [attempt, cardStatus]);
+
+  function reportCardStatus(status) {
+    setCardField(current => current.attempt === attempt ? { attempt, status } : current);
+  }
+
+  function retryCardField() {
+    setError("");
+    setCardField(current => ({ attempt: current.attempt + 1, status: "loading" }));
+  }
 
   const isSubscribe = mode === "subscribe";
 
@@ -89,14 +116,22 @@ export default function CheckoutScreen({
     },
   };
 
+  const submitDisabled = submitting || !stripe || !elements || !clientSecret || cardStatus !== "ready";
+
   const submit = async () => {
-    if (!stripe || !elements || !clientSecret) return;
+    if (submitDisabled) return;
+
+    const cardElement = elements.getElement(CardElement);
+    if (!cardElement) {
+      reportCardStatus("failed");
+      return;
+    }
+
     if (!email.trim()) { setError("Enter an email address."); return; }
     if (!cardName.trim()) { setError("Enter the name on the card."); return; }
     setError("");
     setSubmitting(true);
     try {
-      const cardElement = elements.getElement(CardElement);
       const billingDetails = { name: cardName, email, address: { country } };
 
       if (isSubscribe) {
@@ -198,8 +233,30 @@ export default function CheckoutScreen({
                   </div>
                 </div>
                 <div style={{ border: "1px solid var(--line)", borderRadius: 8, padding: "10px 12px", background: "var(--shell)" }}>
-                  <CardElement options={cardElementOptions} />
+                  <CardElement
+                    key={attempt}
+                    options={cardElementOptions}
+                    onReady={() => reportCardStatus("ready")}
+                    onLoadError={() => reportCardStatus("failed")}
+                  />
                 </div>
+                {cardStatus === "loading" && (
+                  <p role="status" style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 8 }}>
+                    Loading secure card entry…
+                  </p>
+                )}
+                {cardStatus === "failed" && (
+                  <div style={{ marginTop: 8, fontSize: 12.5, color: "var(--red)" }}>
+                    <p role="alert">
+                      The secure card field couldn’t load. Refresh the page or try a private window.
+                    </p>
+                    {stripe && elements && (
+                      <button type="button" className="om-btn" onClick={retryCardField}>
+                        Retry card field
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div style={{ marginBottom: 20 }}>
@@ -224,8 +281,8 @@ export default function CheckoutScreen({
               <button
                 type="button"
                 onClick={submit}
-                disabled={submitting || !stripe || !clientSecret}
-                style={{ width: "100%", background: "var(--accent)", color: "#fff", border: "none", borderRadius: 8, padding: 13, fontSize: 14.5, fontWeight: 700, cursor: "pointer", opacity: submitting || !stripe || !clientSecret ? 0.6 : 1 }}
+                disabled={submitDisabled}
+                style={{ width: "100%", background: "var(--accent)", color: "#fff", border: "none", borderRadius: 8, padding: 13, fontSize: 14.5, fontWeight: 700, cursor: submitDisabled ? "default" : "pointer", opacity: submitDisabled ? 0.6 : 1 }}
               >
                 {submitting ? (isSubscribe ? "Subscribing…" : "Updating…") : isSubscribe ? `Subscribe — ${plan.price}/mo` : "Update card"}
               </button>
