@@ -1868,6 +1868,7 @@ Return ONLY valid JSON in this format:
   }))];
   if (diagnostics) diagnostics.relaxations = summary.steps;
   let savedNewTickets = 0;
+  let adminOutcome = null;
 
   if (!dryRun) {
     let shadow = null;
@@ -1897,6 +1898,12 @@ Return ONLY valid JSON in this format:
 
     recommendationsWithWasteInput = data.recommendations;
     savedNewTickets = data.added;
+    if (replaceBeforeTapBy) {
+      if (typeof data.replaced !== 'boolean') {
+        throw new Error('Admin recommendation outcome was not confirmed');
+      }
+      adminOutcome = { replaced: data.replaced, reason: data.reason ?? null };
+    }
     if (data.alert_short) {
       await sendCronAlert(
         "Tonight's Dish — short menu",
@@ -1984,7 +1991,9 @@ Return ONLY valid JSON in this format:
     }
   }
 
-  return recommendationsWithWasteInput;
+  return adminOutcome
+    ? { recommendations: recommendationsWithWasteInput, ...adminOutcome }
+    : recommendationsWithWasteInput;
 
 }
 

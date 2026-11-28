@@ -78,8 +78,15 @@ function RestaurantPage({ id }) {
     setRunning(true);
     setFlash('');
     try {
-      const json = await act({ action: 'run-dish' });
-      setFlash(`Tonight’s Dish picked: ${json.picks.join(', ')}`);
+      const { picks, replaced, reason } = await act({ action: 'run-dish' });
+      const keptMessages = {
+        tag_already_tapped: 'Kept today’s picks — a tag was already tapped',
+        fewer_dishes_available: 'Kept today’s picks — fewer dishes available',
+      };
+      const message = replaced
+        ? 'Replaced today’s picks'
+        : keptMessages[reason] ?? (picks.length ? 'Generated today’s picks' : 'No eligible dishes available');
+      setFlash(picks.length ? `${message} · ${picks.join(', ')}` : message);
       load();
     } catch (e) {
       setFlash(e.message);

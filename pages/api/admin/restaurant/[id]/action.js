@@ -54,11 +54,12 @@ export default async function handler(req, res) {
       const estDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
       const currentDate = estDate.toISOString().split('T')[0];
       const dayOfWeek = estDate.toLocaleDateString('en-US', { weekday: 'long' });
-      const recs = await generateForRestaurant(r.id, currentDate, dayOfWeek, {
+      const { recommendations, replaced, reason } = await generateForRestaurant(r.id, currentDate, dayOfWeek, {
         replaceBeforeTapBy: admin.user.id,
       });
-      await log('Ran Tonight’s Dish by hand', { picks: recs.map((x) => x.title) });
-      return res.status(200).json({ ok: true, picks: recs.map((x) => x.title) });
+      const picks = recommendations.map(ticket => ticket.title);
+      await log('Ran Tonight’s Dish by hand', { picks, replaced, reason });
+      return res.status(200).json({ ok: true, picks, replaced, reason });
     } catch (e) {
 
       console.error('[admin/run-dish]', e);

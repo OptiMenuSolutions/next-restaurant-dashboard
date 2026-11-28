@@ -295,6 +295,12 @@ continued background assessments. Check issued staff briefings under
 the existing cache and NFC lock. Rollback needs no deploy. Local
 scheduling for Tonight's Dish remains a separate follow-up.
 
+### Tonight’s Dish tap-day follow-up
+
+Use the restaurant’s configured time zone for the tap-day boundary before
+onboarding a restaurant outside Eastern time. The current recommendation
+lock and admin rerun both use `America/New_York`.
+
 ### Post-launch RPC cleanup audit
 
 - `public.check_daily_recommendation_lock(uuid,date)`. Check deployed

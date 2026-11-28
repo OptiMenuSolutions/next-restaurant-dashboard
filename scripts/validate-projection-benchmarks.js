@@ -231,6 +231,7 @@ before(async () => {
     '20261128194943_preserve_daily_dish_tickets.sql',
     '20261128194944_isolate_inventory_conversion_issues.sql',
     '20261128204112_admin_dish_replace_before_tap.sql',
+    '20261128211027_preserve_dish_picks_when_candidates_shrink.sql',
   ]) {
     q(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }

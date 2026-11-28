@@ -1078,13 +1078,34 @@ test('admin replacement checks the first NFC tap under the shared lock and then 
   bad(`set role authenticated; ${call([{ title: 'Denied' }])};`, /permission denied/);
   bad(`set role service_role; ${call([{ title: 'Denied' }], tenant)};`, /requires an administrator/);
   assert.deepEqual(asService(append([{ title: 'Cron' }])).recommendations, full);
-  assert.deepEqual(asService(call([])).recommendations, full);
+  const kept = { recommendations: full, added: 0, alert_short: false,
+    replaced: false, reason: 'fewer_dishes_available' };
+  assert.deepEqual(asService(call([])), kept);
+  assert.deepEqual(asService(call([
+    { title: 'One dish' }, { title: ' one dish ' }, { title: ' ' }, { title: 42 },
+  ])), kept);
+  assert.deepEqual(saved(), full);
 
-  const replacement = [{ title: 'New briefing', waste_input: { mode: 'legacy' } }];
-  const prefix = [{ ...replacement[0], priority: 1 }];
+  const replacement = [
+    { title: 'New briefing', waste_input: { mode: 'legacy' } },
+    { title: 'New second' },
+    { title: 'New third' },
+  ];
   const evidence = { observed_at: `${day}T14:00:00Z`, marker: 'before tap' };
-  assert.deepEqual(asService(call(replacement, admin, evidence)).recommendations, prefix);
-  assert.deepEqual(saved(), prefix);
+  const result = asService(call(replacement, admin, evidence));
+  assert.equal(result.replaced, true);
+  assert.equal(result.reason, null);
+  const replacedPicks = replacement.map((ticket, index) => ({ ...ticket, priority: index + 1 }));
+  assert.deepEqual(saved(), replacedPicks);
+  const shortResult = asService(call([{ title: 'Unrelated dish' }], admin, { ...evidence, marker: 'discard' }));
+  assert.equal(shortResult.reason, 'fewer_dishes_available');
+  assert.deepEqual(shortResult.recommendations, replacedPicks);
+  assert.deepEqual(saved(), replacedPicks);
+
+  // Seed a partial briefing to exercise appending after the tap wins the lock.
+  const prefix = replacedPicks.slice(0, 1);
+  q(`update public.ai_recommendations set recommendations=${lit(prefix)}
+    where restaurant_id='${tenant}' and generated_date='${day}';`);
 
   const { localBin, localPsql, localDir, container } = projectionTestConnection();
   const run = sql => promisify(execFile)(localBin ? localPsql : 'docker', [
@@ -1103,7 +1124,11 @@ test('admin replacement checks the first NFC tap under the shared lock and then 
       tapHoldsLock = q(`select not pg_try_advisory_xact_lock(${lockKey});`) === 't';
     }
     assert.equal(tapHoldsLock, true);
-    await run(`set role service_role; ${call([...replacement, { title: 'Added A' }, { title: 'Added B' }])};`);
+    const { stdout } = await run(`set role service_role; ${call([replacement[0], { title: 'Added A' }, { title: 'Added B' }])};`);
+    const tappedResult = JSON.parse(stdout);
+    assert.equal(tappedResult.replaced, false);
+    assert.equal(tappedResult.reason, 'tag_already_tapped');
+    assert.equal(tappedResult.added, 2);
   } finally {
     await tap;
   }
