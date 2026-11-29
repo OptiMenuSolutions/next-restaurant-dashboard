@@ -22,6 +22,8 @@ import { logAiUsage } from '../../lib/logAiUsage';
 import { loadCurrentInventory, readAllInventoryRows } from '../../lib/currentInventory';
 import { readOpenInventoryConversionIssues } from '../../lib/inventoryConversionIssues.js';
 import { fillDishTickets, recommendationHistory } from '../../lib/ai/fillDishTickets.js';
+import { FEATURE_REASON, shortenText, verifiedDishTicketCopy } from '../../lib/ai/dishTicketCopy.js';
+import { loadOnDemandDishTickets } from '../../lib/ai/onDemandDishTickets.js';
 import { calculateVerifiedIngredientCost } from '../../lib/verifiedIngredientCost';
 import { requireActiveSubscription } from '../../lib/requireActiveSubscription';
 import { buildWeightedPrompt } from '../../lib/ai/prompts/weightedTonightsDish';
@@ -357,7 +359,7 @@ export async function generateForRestaurant(
   const usableExpiringIngredients = expiringIngredients.filter(hasUsableWasteDate);
 
   // Keep dish-level inventory context consistent with the filtered list.
-  const safeEnriched = enriched.map(item => ({
+  const safeEnriched = enriched.filter(item => item.hasRecipe).map(item => ({
     ...item,
     expiringIngredients: (item.expiringIngredients || []).filter(hasUsableWasteDate),
   }));
@@ -466,20 +468,22 @@ export async function generateForRestaurant(
   let message = null;
   let claudeFailure = null;
 
-  try {
-    message = await anthropic.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 6000,
-      messages: [{ role: 'user', content: prompt }],
-    });
+  if (labCandidates.length) {
+    try {
+      message = await anthropic.messages.create({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 6000,
+        messages: [{ role: 'user', content: prompt }],
+      });
 
-    trackGenerationUsage(message.usage);
-  } catch (error) {
-    claudeFailure = error;
-    console.error(
-      `[ai-recommendations] Claude unavailable for ${restaurantId}:`,
-      error
-    );
+      trackGenerationUsage(message.usage);
+    } catch (error) {
+      claudeFailure = error;
+      console.error(
+        `[ai-recommendations] Claude unavailable for ${restaurantId}:`,
+        error
+      );
+    }
   }
 
   if (message) {
@@ -734,108 +738,13 @@ export async function generateForRestaurant(
   };
 
 
-  const shortenText = (value, maxWords, maxCharacters) => {
-    const text = String(value || '').replace(/\s+/g, ' ').trim();
-    if (!text) return '';
-
-    const wordCount = value =>
-      value.trim().split(/\s+/).filter(Boolean).length;
-
-    const fits = value =>
-      value.length <= maxCharacters &&
-      wordCount(value) <= maxWords;
-
-    if (fits(text)) return text;
-
-    // Prefer a complete sentence, but do not discard useful
-    // descriptions merely because Claude omitted punctuation.
-    const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z"'])/);
-    let result = '';
-
-    for (const sentence of sentences) {
-      const next = `${result} ${sentence.trim()}`.trim();
-      if (!fits(next)) break;
-      result = next;
-    }
-
-    if (result) {
-      return /[.!?]$/.test(result) ? result : `${result}.`;
-    }
-
-    // If the first sentence is too long, shorten it at a word
-    // boundary and finish cleanly instead of returning nothing.
-    const words = text.split(/\s+/);
-    const kept = [];
-
-    for (const word of words) {
-      const candidate = [...kept, word].join(' ');
-      if (
-        kept.length >= maxWords ||
-        candidate.length > maxCharacters - 1
-      ) break;
-
-      kept.push(word);
-    }
-
-    const shortened = kept.join(' ').replace(/[,;:–—-]+$/, '').trim();
-    if (!shortened) return '';
-
-    return /[.!?]$/.test(shortened)
-      ? shortened
-      : `${shortened}.`;
-  };
-
   const cleanRecommendation = (rec) => {
     const title = String(rec?.title || '').toLowerCase().trim();
     const menuItem = menuByName.get(title);
 
     if (!menuItem) return rec;
 
-    // Menu-only features use qualified explanations when
-    // verified profitability data is unavailable.
-    if (rec.type === 'feature') {
-      const originalReason = String(rec.reason_selected || '')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      // Remove unsupported financial and operational assertions
-      // sentence by sentence rather than discarding everything.
-      const unsupportedReasonClaims =
-        /\$\s*\d|\b\d+(?:\.\d+)?\s*%|\b(?:best[- ]sell(?:ing|er)?|top[- ]sell(?:ing|er)?|popular|customer favorite|verified margin|verified profit|inventory|sales data|guaranteed|actual food cost|known margin|highest margin|most profitable|proven profit)\b/i;
-
-      const reasonSentences = originalReason
-        .split(/(?<=[.!?])\s+(?=[A-Z"'])/);
-
-      const safeReason = reasonSentences
-        .map(sentence => sentence.trim())
-        .filter(sentence =>
-          sentence &&
-          !unsupportedReasonClaims.test(sentence)
-        )
-        .join(' ')
-        .trim();
-
-      const judgment = safeReason
-        ? shortenText(safeReason, 45, 300)
-        : '';
-
-      const fallbackJudgment =
-        'The dish may offer attractive gross profit potential based on its listed price and menu description.';
-
-      const qualifiedJudgment = judgment
-        ? `Unverified profit-potential hypothesis: ${judgment}`
-        : fallbackJudgment;
-
-      const priceStatement = Number.isFinite(menuItem.price)
-        ? `Listed menu price: $${menuItem.price.toFixed(2)}.`
-        : 'Evaluated using the available menu information.';
-
-      rec.reason_selected =
-        `${qualifiedJudgment} ${priceStatement} ` +
-        'Actual ingredient costs and gross profit are unverified.';
-    } else {
-      rec.reason_selected = buildVerifiedReason(rec, menuItem);
-    }
+    rec.reason_selected = rec.type === 'feature' ? FEATURE_REASON : buildVerifiedReason(rec, menuItem);
 
     const unsupportedStaffClaims =
       /\b(?:most popular|really popular|very popular|popular|best[- ]selling|customer favorite|guest favorite|fan favorite|crowd favorite|house favorite|crowd-pleasing|top seller|bestseller|best seller|gross margin|profit margin|profit per cover|food cost|verified margin|margin ranking|inventory at risk|waste risk|returns? per plate|returns? per dish|strongest returns?|most profitable|highest[- ]margin|best value|great value|excellent value|value plates?|strongest value)\b/i;
@@ -1325,6 +1234,7 @@ export async function generateForRestaurant(
   const selectedNames = new Set();
   const rejectedNames = new Set();
   let usedFallback = false;
+  const fallbackCopy = new Map();
 
   for (const rec of recommendations) {
     const key = String(rec.title || '').toLowerCase().trim();
@@ -1531,8 +1441,7 @@ export async function generateForRestaurant(
         type,
         verifiedFallbackIngredientIds:
           type === 'inventory' ? distinctInventoryIds : [],
-        description: item.description || item.name,
-        talking_point: `I'd recommend the ${item.name} tonight.`,
+        ...verifiedDishTicketCopy(item),
         priority: validRecommendations.length + 1,
       });
 
@@ -1547,6 +1456,7 @@ export async function generateForRestaurant(
       }
 
       validRecommendations.push(fallback);
+      fallbackCopy.set(item.name.toLowerCase().trim(), verifiedDishTicketCopy(item));
       selectedNames.add(item.name.toLowerCase().trim());
       usedFallback = true;
 
@@ -1864,7 +1774,8 @@ Return ONLY valid JSON in this format:
     scoringConfig: scoring.config,
   });
   let recommendationsWithWasteInput = [...saved, ...tickets.map((ticket, index) => ({
-    ...ticket, priority: saved.length + index + 1, waste_input: wasteInput,
+    ...ticket, ...fallbackCopy.get(ticket.title.trim().toLowerCase()),
+    priority: saved.length + index + 1, waste_input: wasteInput,
   }))];
   if (diagnostics) diagnostics.relaxations = summary.steps;
   let savedNewTickets = 0;
@@ -2064,26 +1975,16 @@ export default async function handler(req, res) {
     const currentDate = estDate.toISOString().split('T')[0];
     const dayOfWeek = estDate.toLocaleDateString('en-US', { weekday: 'long' });
 
-    // Return cached recs if already generated today
-    const { data: cached, error: cacheError } = await supabase
-      .from('ai_recommendations')
-      .select('recommendations')
-      .eq('restaurant_id', restaurantId)
-      .eq('generated_date', currentDate)
-      .single();
-
-    if (!cacheError && cached?.recommendations) {
-      return res.status(200).json({ recommendations: staffView ? cached.recommendations.map(forStaff) : cached.recommendations, cached: true, date: currentDate });
-    }
-
-    // Generating costs a Claude call, so only for restaurants that are paid
-    // up. Today's cached tickets above are still served either way. This
-    // covers both the dashboard and the staff NFC page.
-    const sub = await requireActiveSubscription(supabase, restaurantId);
-    if (sub.error) return res.status(sub.status).json({ recommendations: [], error: sub.error });
-
-    const recommendations = await generateForRestaurant(restaurantId, currentDate, dayOfWeek);
-    return res.status(200).json({ recommendations: staffView ? recommendations.map(forStaff) : recommendations, cached: false, date: currentDate });
+    const { status, body } = await loadOnDemandDishTickets(supabase, {
+      restaurantId,
+      day: currentDate,
+      authorize: () => requireActiveSubscription(supabase, restaurantId),
+      generate: () => generateForRestaurant(restaurantId, currentDate, dayOfWeek),
+    });
+    return res.status(status).json({
+      ...body,
+      recommendations: staffView ? body.recommendations.map(forStaff) : body.recommendations,
+    });
 
 
   } catch (err) {

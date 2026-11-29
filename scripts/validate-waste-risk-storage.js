@@ -1138,3 +1138,35 @@ test('admin replacement checks the first NFC tap under the shared lock and then 
     where restaurant_id='${tenant}' and generated_date='${day}';`), 'before tap');
   assert.deepEqual(asService(call([{ title: 'Too late' }])).recommendations, saved());
 });
+
+test('an empty briefing stays regenerable and on-demand claims are hourly per restaurant', async () => {
+  const tenant = id(9950), day = '2026-11-29', priorDay = '2026-11-28';
+  q(`insert into public.restaurants(id,name,operational_timezone) values ('${tenant}','Empty Dish fixture','UTC');`);
+  const append = candidates =>
+    `select public.append_daily_dish_tickets('${tenant}','${day}',${lit(candidates)},'{}',null)`;
+  const claim = date => `select public.claim_on_demand_dish_generation('${tenant}','${date}')`;
+  const asService = sql => JSON.parse(q(`set role service_role; ${sql};`));
+
+  assert.deepEqual(asService(append([])), { recommendations: [], added: 0, alert_short: true });
+  assert.equal(asService(append([])).alert_short, false);
+  assert.equal(q(`select count(*) from public.ai_recommendations where restaurant_id='${tenant}';`), '0');
+  bad(`set role authenticated; ${claim(day)};`, /permission denied/);
+
+  assert.equal(asService(claim(priorDay)).allowed, true);
+  assert.equal(asService(claim(day)).allowed, false);
+  q(`update projection_private.dish_generation_days set on_demand_started_at=now()-interval '1 hour'
+    where restaurant_id='${tenant}' and generated_date='${priorDay}';`);
+
+  const { localBin, localPsql, localDir, container } = projectionTestConnection();
+  const run = () => promisify(execFile)(localBin ? localPsql : 'docker', [
+    ...(localBin ? ['-h', localDir, '-p', '55462'] : ['exec', container, 'psql']),
+    '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', `set role service_role; ${claim(day)};`,
+  ], { encoding: 'utf8', timeout: 30_000 });
+
+  const claims = await Promise.all([run(), run()]);
+  assert.equal(claims.filter(({ stdout }) => JSON.parse(stdout).allowed).length, 1);
+  assert.equal(asService(claim(day)).allowed, false);
+  const saved = asService(append([{ title: 'New dish' }]));
+  assert.equal(saved.added, 1);
+  assert.deepEqual(asService(claim(day)), { allowed: false, recommendations: saved.recommendations });
+});
