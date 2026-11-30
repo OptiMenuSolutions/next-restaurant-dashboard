@@ -178,7 +178,7 @@ async function conversionRows(restaurantId) {
     if (units.includes(target)) add(ingredient, units, null);
   }
 
-  return [...pairs.values()]
+  const rows = [...pairs.values()]
     .flatMap(({ ingredient, from, to, dishes, waiting, inventoryIssues }) => {
       const converted = convertIngredientQuantity(1, from, to, ingredient);
 
@@ -239,6 +239,8 @@ async function conversionRows(restaurantId) {
     .sort((a, b) =>
       ORDER[a.source] - ORDER[b.source] || a.name.localeCompare(b.name)
     );
+  return { rows, ingredients: ingredients.map(({ id, name, unit }) => ({ id, name, unit }))
+    .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''))) };
 }
 
 export default withAdminAuth(async function handler(req, res) {
@@ -279,7 +281,7 @@ export default withAdminAuth(async function handler(req, res) {
           || String(a.item_name ?? '').localeCompare(String(b.item_name ?? '')));
         return res.json({ lines });
       }
-      return res.json({ rows: await conversionRows(restaurantId) });
+      return res.json(await conversionRows(restaurantId));
     }
 
     if (req.body.action === 'rebuild') {

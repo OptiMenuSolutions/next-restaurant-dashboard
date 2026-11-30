@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import AdminShell, { PageHead } from '../../components/admin/AdminShell';
+import InventoryConversionEdit from '../../components/admin/InventoryConversionEdit';
 import { useAdminFetch } from '../../lib/admin/useAdminFetch';
 import useIsPhone from '../../lib/admin/useIsPhone';
 
@@ -61,6 +62,8 @@ export default function PosConversions() {
   const [restaurants, setRestaurants] = useState([]);
   const [rows, setRows] = useState(null);
   const [unlinked, setUnlinked] = useState(null);
+  const [ingredients, setIngredients] = useState([]);
+  const [edit, setEdit] = useState(null);
   const [values, setValues] = useState({});
   const [sources, setSources] = useState({});
   const [search, setSearch] = useState('');
@@ -93,13 +96,20 @@ export default function PosConversions() {
     let live = true;
 
     setRows(null);
+    setIngredients([]);
+    setEdit(null);
     setValues({});
     setSources({});
     setMessage('');
 
     if (restaurantId) {
       request(`/api/admin/pos-conversions?restaurantId=${restaurantId}`)
-        .then((json) => { if (live) setRows(json.rows); })
+        .then((json) => {
+          if (live) {
+            setRows(json.rows);
+            setIngredients(json.ingredients);
+          }
+        })
         .catch((error) => { if (live) setMessage(error.message); });
     }
 
@@ -220,6 +230,10 @@ export default function PosConversions() {
       >
         <div className="pc-name">
           <strong>{row.name}</strong>
+          <button className="om-btn" type="button" disabled={Boolean(busy) || Boolean(edit)}
+            onClick={() => setEdit({ ingredientId: row.ingredient_id, name: row.name })}>
+            Change tracking unit
+          </button>
           {used && <span>{used}</span>}
           {row.note && <span className="pc-note">{row.note}</span>}
           {hasInventoryIssue(row) && <span>Open · {dishes} dishes · {invoiceLines} invoice lines</span>}
@@ -238,6 +252,11 @@ export default function PosConversions() {
                 {!line.package_description && line.package_quantity != null &&
                   ` · Package ${line.package_quantity} ${line.package_unit || ''}`}
                 {line.package_validation_status && ` · ${line.package_validation_status.replaceAll('_', ' ')}`}
+                {' '}
+                <button className="om-btn" type="button" disabled={Boolean(busy) || Boolean(edit)}
+                  onClick={() => setEdit({ ingredientId: row.ingredient_id, invoiceLine: line.id, name: line.item_name })}>
+                  Re-link
+                </button>
               </span>
             );
           })}
@@ -357,7 +376,7 @@ export default function PosConversions() {
             aria-label="Restaurant"
             className="om-field"
             value={restaurantId}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || Boolean(edit)}
             style={{ width: isPhone ? '100%' : 240, minHeight: 38, borderRadius: 20 }}
             onChange={(event) => router.replace(
               { pathname: router.pathname, query: event.target.value ? { restaurant: event.target.value } : {} },
@@ -381,11 +400,29 @@ export default function PosConversions() {
             style={{ width: isPhone ? '100%' : 220, borderRadius: 20 }}
           />
           {restaurantId && (
-            <button type="button" className="om-btn" disabled={Boolean(busy)} onClick={rebuildNow}>
+            <button type="button" className="om-btn" disabled={Boolean(busy) || Boolean(edit)} onClick={rebuildNow}>
               {busy === 'rebuild' ? 'Rebuilding…' : 'Rebuild now'}
             </button>
           )}
         </PageHead>
+
+        {edit && (
+          <InventoryConversionEdit
+            edit={edit} restaurantId={restaurantId} ingredients={ingredients} request={request}
+            onClose={() => setEdit(null)}
+            onSaved={async ({ warnings }) => {
+              setEdit(null);
+              setMessage(['Inventory edit saved.', ...warnings].join(' '));
+              try {
+                const json = await request(`/api/admin/pos-conversions?restaurantId=${restaurantId}`);
+                setRows(json.rows);
+                setIngredients(json.ingredients);
+              } catch (error) {
+                setMessage(`Inventory edit saved. Refresh failed: ${error.message}`);
+              }
+            }}
+          />
+        )}
 
         {restaurantId && (
           <section className="om-card" aria-label="Unlinked invoice lines" style={{ padding: 16, marginBottom: 16 }}>

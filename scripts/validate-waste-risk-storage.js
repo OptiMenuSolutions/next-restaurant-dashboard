@@ -1191,3 +1191,51 @@ test('conversion basis accepts reviewed estimates and preserves existing bases',
   bad(`insert into public.ingredient_unit_conversions(from_unit,to_unit,basis)
     values ('can','fl oz','unrecognized');`, /ingredient_unit_conversions_basis_check/);
 });
+
+test('projection enablement blocks tracking changes and re-links at preview and apply', () => {
+  const tenant=id(9930), first=id(9931), second=id(9932), invoice=id(9933), line=id(9934), actor=id(9935);
+  q(`insert into public.restaurants(id,name) values ('${tenant}','Inventory edit fixture');
+    insert into public.profiles(id,role) values ('${actor}','admin');
+    insert into public.ingredients(id,restaurant_id,name,unit,standard_unit,last_price)
+      values ('${first}','${tenant}','Sauce','lb','lb',16), ('${second}','${tenant}','Tomato','oz','oz',1);
+    insert into public.inventory_count_lines values ('${id(9936)}','${tenant}','${first}',2,'lb');
+    insert into public.component_ingredients values ('${id(9937)}','${first}',1,'lb');
+    insert into public.invoices values ('${invoice}','${tenant}');
+    insert into public.invoice_items values ('${line}','${invoice}','${first}','Tomato with basil','lb',1);`);
+  const preview = (ingredient, item) => `public.admin_inventory_edit_preview('${tenant}','${ingredient}',${item})`;
+  const asService = sql => JSON.parse(q(`set role service_role; select ${sql};`));
+  const unitPreview = preview(first, 'null');
+  const linkPreview = preview(second, `'${line}'`);
+  const unitVersion = asService(unitPreview).version;
+  const linkVersion = asService(linkPreview).version;
+
+  q(`insert into public.projection_restaurant_config(restaurant_id,enabled) values ('${tenant}',true);`);
+  for (const read of [unitPreview, linkPreview]) {
+    assert.match(asService(read).state.blocked, /projections are enabled/);
+    bad(`set role authenticated; select ${read};`, /permission denied/);
+  }
+  const apply = (ingredient, item, expected, changes) =>
+    `public.admin_inventory_edit_apply('${tenant}','${ingredient}',${item},'${expected}',${lit(changes)},'${actor}','Reviewer','fixture evidence')`;
+  const tracking = apply(first, 'null', unitVersion, { unit:'oz',lastPrice:1 });
+  const relink = apply(second, `'${line}'`, linkVersion, { destination:second });
+  for (const edit of [tracking, relink]) {
+    bad(`set role service_role; select ${edit};`, /projections are enabled/);
+  }
+  assert.equal(q(`select unit from public.ingredients where id='${first}'`), 'lb');
+  assert.equal(q(`select ingredient_id from public.invoice_items where id='${line}'`), first);
+  assert.equal(q(`select quantity from public.inventory_count_lines where id='${id(9936)}'`), '2');
+  assert.equal(q(`select count(*) from public.admin_audit_log where target_restaurant_id='${tenant}'`), '0');
+
+  q(`update public.projection_restaurant_config set enabled=false where restaurant_id='${tenant}'`);
+  const changes = { unit:'oz', lastPrice:1, recipes:[{ id:id(9937),quantity:16 }],
+    counts:[{ id:id(9936),quantity:32 }], rules:[], conversions:[], workspace:null, onHand:[], waste:[] };
+  asService(apply(first, 'null', asService(unitPreview).version, changes));
+  assert.equal(q(`select unit || ':' || last_price from public.ingredients where id='${first}'`), 'oz:1');
+  assert.equal(q(`select unit || ':' || quantity from public.inventory_count_lines where id='${id(9936)}'`), 'oz:32');
+  assert.equal(q(`select unit || ':' || quantity from public.component_ingredients where id='${id(9937)}'`), 'oz:16');
+  const beforeLink = asService(linkPreview).version;
+  q(`update public.invoice_items set quantity=2 where id='${line}'`);
+  bad(`set role service_role; select ${apply(second, `'${line}'`, beforeLink, {})};`, /after the preview/);
+  asService(apply(second, `'${line}'`, asService(linkPreview).version, { destination:second }));
+  assert.equal(q(`select ingredient_id from public.invoice_items where id='${line}'`), second);
+});

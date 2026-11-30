@@ -219,6 +219,7 @@ before(async () => {
     create table public.current_inventory(restaurant_id uuid, ingredient_id uuid);
     grant all on public.current_inventory to service_role;
     create table public.ingredient_unit_conversions (
+      id uuid primary key default gen_random_uuid(), ingredient_id uuid, factor numeric, evidence text,
       from_unit text constraint ingredient_unit_conversions_from_unit_check
         check (from_unit in ('each','slice','bunch','package','oz','lb','g','kg',
           'fl oz','cup','pt','qt','gal','ml','l','tsp','tbsp')),
@@ -228,6 +229,23 @@ before(async () => {
       basis text constraint ingredient_unit_conversions_basis_check
         check (basis in ('package_label', 'measured', 'estimated'))
     );
+    create table public.ingredients(id uuid primary key, restaurant_id uuid, name text,
+      unit text, standard_unit text, last_price numeric, ai_estimate numeric);
+    create table public.component_ingredients(id uuid primary key, ingredient_id uuid, quantity numeric, unit text);
+    create table public.inventory_count_lines(id uuid primary key, restaurant_id uuid, ingredient_id uuid, quantity numeric, unit text);
+    create table public.invoices(id uuid primary key, restaurant_id uuid);
+    create table public.invoice_items(id uuid primary key, invoice_id uuid, ingredient_id uuid, item_name text, unit text, quantity numeric);
+    create table public.pos_usage_rules(restaurant_id uuid, context_key text, plan jsonb, context jsonb,
+      primary key(restaurant_id, context_key));
+    create table public.recipe_workspaces(restaurant_id uuid primary key, state jsonb);
+    create table public.ingredient_conversion_defaults(id text primary key, from_unit text, to_unit text, factor numeric);
+    create table public.ingredient_conversion_default_links(ingredient_id uuid, default_id text);
+    create table public.admin_audit_log(admin_id uuid, admin_name text, action text, target_restaurant_id uuid, reason text, metadata jsonb);
+    alter table public.current_inventory add column id uuid default gen_random_uuid(),
+      add column unit text, add column invoiced_qty numeric, add column remaining_qty numeric, add column unit_cost numeric;
+    alter table public.waste_confirmations add column presumed_qty numeric, add column confirmed_waste_qty numeric,
+      add column adjustment_qty numeric;
+    create function public.enqueue_pos_usage(uuid) returns void language sql as $$select$$;
     create function public.commit_inventory_build(uuid,uuid,jsonb,jsonb)
     returns jsonb language plpgsql set search_path='' as $$
     begin
@@ -245,6 +263,7 @@ before(async () => {
     '20261129141146_allow_empty_dish_retry.sql',
     '20261129144024_allow_confirmed_can_conversions.sql',
     '20261130015455_allow_reviewed_estimate_conversion_basis.sql',
+    '20261130021802_admin_inventory_edits.sql',
   ]) {
     q(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
