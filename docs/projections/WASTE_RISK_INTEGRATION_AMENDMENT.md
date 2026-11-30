@@ -301,6 +301,13 @@ Use the restaurant’s configured time zone for the tap-day boundary before
 onboarding a restaurant outside Eastern time. The current recommendation
 lock and admin rerun both use `America/New_York`.
 
+### Post-launch inventory unit changes
+
+For restaurants with waste assessments, route tracking-unit changes
+through the existing correction path. Record `baseline_reassessment_required`
+for the affected ingredient and batches, then re-baseline in the next
+assessment using the new unit.
+
 ### Post-launch RPC cleanup audit
 
 - `public.check_daily_recommendation_lock(uuid,date)`. Check deployed

@@ -1,6 +1,6 @@
 // Disposable PostgreSQL only; no environment files or connected projects.
 import test from 'node:test';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { projectionTestSQL as q, projectionTestConnection } from './validate-projection-benchmarks.js';
@@ -1036,7 +1036,8 @@ test('inventory issue commit deduplicates alerts, resolves repaired lines and pr
   const recipe = { key: 'recipe:1', reason: 'recipe_usage_conversion_required', ingredient_id: ingredient };
 
   const rpc = issues => `select public.commit_inventory_build_with_conversion_issues(
-    '${tenant}', '${line}', ${lit([{ ingredient_id: ingredient }])}, null, ${lit(issues)});`;
+    '${tenant}', public.begin_inventory_build('${tenant}'),
+    ${lit([{ ingredient_id: ingredient }])}, null, ${lit(issues)});`;
   const rebuild = issues => JSON.parse(q(`set role service_role; ${rpc(issues)}`));
 
   assert.equal(rebuild([issue, recipe]).alerts.length, 2);
@@ -1238,4 +1239,73 @@ test('projection enablement blocks tracking changes and re-links at preview and 
   bad(`set role service_role; select ${apply(second, `'${line}'`, beforeLink, {})};`, /after the preview/);
   asService(apply(second, `'${line}'`, asService(linkPreview).version, { destination:second }));
   assert.equal(q(`select ingredient_id from public.invoice_items where id='${line}'`), second);
+});
+
+test('an open inventory edit fences its restaurant and lets another restaurant commit inventory', async () => {
+  const tenant = id(9960), other = id(9961), ingredient = id(9962), otherIngredient = id(9963), actor = id(9964);
+  q(`insert into public.restaurants(id,name) values ('${tenant}','Editing fixture'), ('${other}','Independent fixture');
+    insert into public.profiles(id,role) values ('${actor}','admin');
+    insert into public.ingredients(id,restaurant_id,name,unit,standard_unit,last_price)
+      values ('${ingredient}','${tenant}','Sauce','lb','lb',16),
+        ('${otherIngredient}','${other}','Tomato','oz','oz',1);`);
+  const service = sql => q(`set role service_role; select ${sql};`);
+  const preview = () => JSON.parse(service(
+    `public.admin_inventory_edit_preview('${tenant}','${ingredient}',null)`
+  )).version;
+  const apply = (version, unit, price) => `public.admin_inventory_edit_apply(
+    '${tenant}','${ingredient}',null,'${version}',${lit({
+      unit, lastPrice: price, recipes: [], counts: [], rules: [], conversions: [], workspace: null, onHand: [], waste: [],
+    })},'${actor}','Reviewer','fixture evidence')`;
+  const begin = restaurant => `public.begin_inventory_build('${restaurant}')`;
+  const commit = (restaurant, token, item) => `public.commit_inventory_build(
+    '${restaurant}',${token},${lit([{ ingredient_id: item }])},null)`;
+  const oldToken = service(begin(tenant));
+  const edit = apply(preview(), 'oz', 1);
+
+  const { localBin, localPsql, localDir, container } = projectionTestConnection();
+  const args = localBin
+    ? ['-h', localDir, '-p', '55462']
+    : ['exec', '-i', container, 'psql'];
+  const session = spawn(localBin ? localPsql : 'docker',
+    [...args, '-XqAt', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+    { stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000 });
+  let stdout = '', stderr = '';
+  session.stdout.setEncoding('utf8');
+  session.stderr.setEncoding('utf8');
+  session.stderr.on('data', chunk => { stderr += chunk; });
+  const closed = new Promise(resolve => session.once('close', resolve));
+  const held = new Promise((resolve, reject) => {
+    session.stdout.on('data', chunk => {
+      stdout += chunk;
+      if (stdout.includes('EDIT_HELD')) resolve();
+    });
+    session.once('error', reject);
+    session.once('close', () => reject(new Error(`Edit did not reach its hold point: ${stderr}`)));
+    session.stdin.on('error', reject);
+  });
+  session.stdin.write(`begin; set local role service_role; select ${edit};\n\\echo EDIT_HELD\n`);
+  let probesPassed = false;
+  try {
+    await held;
+    const result = JSON.parse(q(`set lock_timeout='400ms'; set role service_role;
+      select ${commit(other, begin(other), otherIngredient)};`));
+    assert.equal(result.rows, 1);
+    assert.equal(q(`select ingredient_id from public.current_inventory where restaurant_id='${other}'`), otherIngredient);
+    bad(`set lock_timeout='400ms'; set role service_role; select ${begin(tenant)};`, /lock timeout/);
+    probesPassed = true;
+  } finally {
+    session.stdin.end(probesPassed ? 'commit;\n' : 'rollback;\n');
+    const exit = await closed;
+    if (probesPassed) assert.equal(exit, 0, stderr);
+  }
+  assert.equal(q(`select unit from public.ingredients where id='${ingredient}'`), 'oz');
+  bad(`set role service_role; select ${commit(tenant, `'${oldToken}'`, ingredient)};`, /INVENTORY_BUILD_CHANGED/);
+
+  const lease = service(`public.pos_sync_acquire('${tenant}')`);
+  try {
+    bad(`set role service_role; select ${apply(preview(), 'lb', 16)};`, /POS sync is in progress/);
+  } finally {
+    service(`public.pos_sync_release('${tenant}','${lease}')`);
+  }
+  assert.equal(q(`select unit from public.ingredients where id='${ingredient}'`), 'oz');
 });

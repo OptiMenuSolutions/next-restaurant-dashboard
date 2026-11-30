@@ -246,12 +246,28 @@ before(async () => {
     alter table public.waste_confirmations add column presumed_qty numeric, add column confirmed_waste_qty numeric,
       add column adjustment_qty numeric;
     create function public.enqueue_pos_usage(uuid) returns void language sql as $$select$$;
+    create table public.inventory_build_state(restaurant_id uuid primary key, token uuid not null);
+    grant select, insert, update, delete on public.inventory_build_state to service_role;
+    create function public.begin_inventory_build(p_restaurant_id uuid)
+    returns uuid language plpgsql set search_path='' as $$
+    declare v_token uuid := gen_random_uuid();
+    begin
+      perform pg_advisory_xact_lock(hashtextextended('current_inventory:' || p_restaurant_id::text, 0));
+      insert into public.inventory_build_state(restaurant_id, token) values (p_restaurant_id, v_token)
+      on conflict (restaurant_id) do update set token = excluded.token;
+      return v_token;
+    end $$;
     create function public.commit_inventory_build(uuid,uuid,jsonb,jsonb)
     returns jsonb language plpgsql set search_path='' as $$
     begin
+      perform pg_advisory_xact_lock(hashtextextended('current_inventory:' || $1::text, 0));
+      if not exists (select 1 from public.inventory_build_state where restaurant_id = $1 and token = $2) then
+        raise exception 'INVENTORY_BUILD_CHANGED';
+      end if;
       delete from public.current_inventory where restaurant_id = $1;
       insert into public.current_inventory(restaurant_id, ingredient_id)
       select $1, (value->>'ingredient_id')::uuid from jsonb_array_elements($3);
+      delete from public.inventory_build_state where restaurant_id = $1 and token = $2;
       return jsonb_build_object('rows', jsonb_array_length($3));
     end $$;`);
 
@@ -264,6 +280,7 @@ before(async () => {
     '20261129144024_allow_confirmed_can_conversions.sql',
     '20261130015455_allow_reviewed_estimate_conversion_basis.sql',
     '20261130021802_admin_inventory_edits.sql',
+    '20261130024846_scope_admin_inventory_edit_locks.sql',
   ]) {
     q(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
