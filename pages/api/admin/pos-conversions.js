@@ -3,7 +3,13 @@ import { withAdminAuth } from '../../../lib/admin/withAdminAuth';
 import { allRows } from '../../../lib/pos/usageServer';
 import { runUsage } from '../../../lib/pos/runUsage';
 import { convertIngredientQuantity } from '../../../lib/ingredientUnitConversions';
-import { normalizeUnit } from '../../../lib/standardizedUnits';
+import {
+  conversionUnit as unitName,
+  readConversionInvoiceLines,
+  rebuildConversionInventory,
+  saveConfirmedInventoryConversion,
+} from '../../../lib/admin/inventoryConversionActions.js';
+import { countInventoryConversionIssues } from '../../../lib/inventoryConversionReview.js';
 import { readOpenInventoryConversionIssues } from '../../../lib/inventoryConversionIssues.js';
 import { rebuildCurrentInventory } from '../../../lib/currentInventory.js';
 
@@ -19,23 +25,14 @@ const check = (result) => {
   return result.data;
 };
 
-const unitName = (value) => {
-  const normalized = normalizeUnit(value);
-  return ({
-    slices: 'slice',
-    bunches: 'bunch',
-    packages: 'package',
-  })[normalized] || normalized;
-};
-
 const ORDER = {
   missing: 0,
   ai: 1,
   shared: 1,
+  saved_estimate: 1,
   density: 1,
   package_label: 2,
   confirmed: 2,
-  set: 2,
 };
 
 // Every recipe unit that does not match its ingredient's inventory unit,
@@ -87,6 +84,8 @@ async function conversionRows(restaurantId) {
     readOpenInventoryConversionIssues(db, restaurantId),
   ]);
 
+  const invoiceLines = await readConversionInvoiceLines(db, restaurantId, inventoryIssues);
+  const dishNames = new Map(menus.map(menu => [menu.id, menu.name]));
   const byId = new Map(ingredients.map((row) => [row.id, row]));
   const byName = new Map(ingredients.map((row) => [
     String(row.name || '').trim().toLowerCase(),
@@ -166,22 +165,30 @@ async function conversionRows(restaurantId) {
   }
 
   for (const issue of inventoryIssues) {
-    const pair = add(byId.get(issue.ingredient_id), [issue.from_unit], null);
+    const pair = add(byId.get(issue.ingredient_id), [issue.from_unit], dishNames.get(issue.dish_id));
     if (pair && pair.to === unitName(issue.to_unit)) pair.inventoryIssues.push(issue);
   }
 
+  for (const estimate of aiRows) {
+    const ingredient = byId.get(estimate.ingredient_id);
+    if (!ingredient) continue;
+    const target = unitName(ingredient.unit);
+    const units = [unitName(estimate.from_unit), unitName(estimate.to_unit)];
+    if (units.includes(target)) add(ingredient, units, null);
+  }
 
   return [...pairs.values()]
     .flatMap(({ ingredient, from, to, dishes, waiting, inventoryIssues }) => {
       const converted = convertIngredientQuantity(1, from, to, ingredient);
 
-      // Plain unit math (lb to oz and so on): nothing to set.
-      if (converted && !converted.estimated && !converted.conversionId) {
+      // Keep open issues visible until the next successful rebuild.
+      if (converted && !converted.estimated && !converted.conversionId && !inventoryIssues.length) {
         return [];
       }
 
       let source = 'missing';
       let note = null;
+      let suggestion = null;
 
       if (converted) {
         const id = converted.conversionId;
@@ -191,13 +198,16 @@ async function conversionRows(restaurantId) {
         if (local) {
           source = local.basis === 'package_label'
             ? 'package_label'
-            : /^Admin confirmed/.test(local.evidence || '') ? 'confirmed' : 'set';
+            : local.basis === 'estimated' ? 'saved_estimate' : 'confirmed';
           note = local.evidence || null;
         } else if (String(id || '').startsWith('shared:')) {
           source = 'shared';
         } else if (ai) {
           source = 'ai';
-          note = ai.unit_definition || ai.assumptions || null;
+          suggestion = {
+            from: ai.from_unit, to: ai.to_unit, factor: Number(ai.factor),
+            definition: ai.unit_definition, assumptions: ai.assumptions, evidence: ai.evidence,
+          };
         } else {
           source = 'density';
         }
@@ -210,13 +220,17 @@ async function conversionRows(restaurantId) {
         name: ingredient.name,
         from,
         to,
-        factor: converted ? Number(converted.quantity.toPrecision(4)) : null,
+        factor: converted?.quantity ?? null,
         source,
         note,
+        suggestion,
         dishes: names.slice(0, 6),
         dish_count: names.length,
         waiting,
         inventory_issues: inventoryIssues,
+        inventory_issue_counts: countInventoryConversionIssues(inventoryIssues),
+        invoice_lines: [...new Set(inventoryIssues.map(issue => issue.invoice_item_id).filter(Boolean))]
+          .map(id => invoiceLines.get(id)).filter(Boolean),
       }];
     })
     .sort((a, b) =>
@@ -255,36 +269,15 @@ export default withAdminAuth(async function handler(req, res) {
       return res.json({ rows: await conversionRows(restaurantId) });
     }
 
-    const factor = Number(req.body.factor);
-
-    if (!Number.isFinite(factor) || factor <= 0) {
-      throw new Error('Enter a number above zero');
+    if (req.body.action === 'rebuild') {
+      const result = await rebuildConversionInventory(db, restaurantId, {
+        runUsage, rebuild: rebuildCurrentInventory,
+      });
+      return res.json({ ok: true, ...result });
     }
 
-    check(await db.rpc('save_pos_conversion', {
-      p_restaurant_id: restaurantId,
-      p_ingredient_id: req.body.ingredientId,
-      p_from: unitName(req.body.fromUnit),
-      p_to: unitName(req.body.toUnit),
-      p_factor: factor,
-      p_basis: 'measured',
-      p_evidence: req.body.confirm
-        ? 'Admin confirmed AI estimate on the Conversions page'
-        : 'Set by admin on the Conversions page',
-    }));
-
-    let usage = null;
-
-    try {
-      usage = await runUsage(db, restaurantId);
-      if (!usage.applied && !usage.error) {
-        await rebuildCurrentInventory(db, restaurantId);
-      }
-    } catch (error) {
-      usage = { error: error.message };
-    }
-
-    return res.json({ ok: true, usage });
+    await saveConfirmedInventoryConversion(db, restaurantId, req.body);
+    return res.json({ ok: true });
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }

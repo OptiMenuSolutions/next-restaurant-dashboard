@@ -1170,3 +1170,14 @@ test('an empty briefing stays regenerable and on-demand claims are hourly per re
   assert.equal(saved.added, 1);
   assert.deepEqual(asService(claim(day)), { allowed: false, recommendations: saved.recommendations });
 });
+
+test('confirmed conversions support cans on either side while rejecting unknown units', () => {
+  q(`begin;
+    insert into public.ingredient_unit_conversions(from_unit,to_unit)
+      values ('can','fl oz'), ('lb','can');
+    rollback;`);
+  bad(`insert into public.ingredient_unit_conversions(from_unit,to_unit)
+    values ('unknown','can');`, /ingredient_unit_conversions_from_unit_check/);
+  bad(`insert into public.ingredient_unit_conversions(from_unit,to_unit)
+    values ('can','unknown');`, /ingredient_unit_conversions_to_unit_check/);
+});

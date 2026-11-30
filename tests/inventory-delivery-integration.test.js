@@ -741,3 +741,23 @@ test('recipe usage skips the bad portion, preserves other usage, and reports onc
   assert.equal(result.conversionIssues.length, 1);
   assert.equal(result.conversionIssues[0].recipe_component_id, 'bad-portion');
 });
+test('rebuild accepts a curated shared factor and skips an AI-only factor for the same invoice unit', async () => {
+  const ingredient = {
+    id: 'tomato', name: 'Tomato sauce', unit: 'fl oz',
+    ai_unit_conversions: [{ id: 'guess', ingredient_id: 'tomato', from_unit: 'can', to_unit: 'fl oz', factor: 99 }],
+  };
+  const line = { id: 'can-line', ingredient_id: ingredient.id, ingredients: ingredient,
+    unit: 'can', quantity: 2, unit_cost: 3 };
+  const db = inventoryDatabase({ addInvoiceItem: line });
+
+  const needsConfirmation = await calculateInventory(db, RID, '2026-11-05');
+  assert.equal(needsConfirmation.rows.some(row => row.invoice_item_id === line.id), false);
+  assert.equal(needsConfirmation.conversionIssues[0].invoice_item_id, line.id);
+
+  ingredient.ingredient_conversion_default_links = [{
+    ingredient_conversion_defaults: { id: 'shared', from_unit: 'can', to_unit: 'fl oz', factor: 12 },
+  }];
+  const rebuilt = await calculateInventory(db, RID, '2026-11-05');
+  assert.equal(rebuilt.rows.find(row => row.invoice_item_id === line.id).remaining_qty, 24);
+  assert.deepEqual(rebuilt.conversionIssues, []);
+});

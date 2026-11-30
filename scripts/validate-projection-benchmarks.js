@@ -218,6 +218,14 @@ before(async () => {
 
     create table public.current_inventory(restaurant_id uuid, ingredient_id uuid);
     grant all on public.current_inventory to service_role;
+    create table public.ingredient_unit_conversions (
+      from_unit text constraint ingredient_unit_conversions_from_unit_check
+        check (from_unit in ('each','slice','bunch','package','oz','lb','g','kg',
+          'fl oz','cup','pt','qt','gal','ml','l','tsp','tbsp')),
+      to_unit text constraint ingredient_unit_conversions_to_unit_check
+        check (to_unit in ('each','oz','lb','g','kg',
+          'fl oz','cup','pt','qt','gal','ml','l','tsp','tbsp'))
+    );
     create function public.commit_inventory_build(uuid,uuid,jsonb,jsonb)
     returns jsonb language plpgsql set search_path='' as $$
     begin
@@ -233,6 +241,7 @@ before(async () => {
     '20261128204112_admin_dish_replace_before_tap.sql',
     '20261128211027_preserve_dish_picks_when_candidates_shrink.sql',
     '20261129141146_allow_empty_dish_retry.sql',
+    '20261129144024_allow_confirmed_can_conversions.sql',
   ]) {
     q(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }

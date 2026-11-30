@@ -7,11 +7,11 @@ import useIsPhone from '../../lib/admin/useIsPhone';
 const SOURCES = {
   missing: ['Missing', 'var(--accent-tint)', 'var(--accent-deep)'],
   ai: ['AI estimate', 'var(--amber-tint)', 'var(--amber)'],
-  shared: ['Shared average', 'var(--amber-tint)', 'var(--amber)'],
+  shared: ['Curated shared default', 'var(--green-tint)', 'var(--green)'],
+  saved_estimate: ['Saved estimate', 'var(--amber-tint)', 'var(--amber)'],
   density: ['Typical density', 'var(--amber-tint)', 'var(--amber)'],
   package_label: ['Package label', 'var(--green-tint)', 'var(--green)'],
   confirmed: ['You confirmed', 'var(--green-tint)', 'var(--green)'],
-  set: ['You set it', 'var(--green-tint)', 'var(--green)'],
 };
 
 const GROUPS = [
@@ -24,21 +24,25 @@ const GROUPS = [
   },
   {
     key: 'estimate',
-    title: 'AI estimates',
-    note: 'Already counting. Confirm them, or change the number and past dishes are fixed.',
+    title: 'Estimates',
+    note: 'Review the evidence before confirming an AI estimate for inventory.',
     dot: 'var(--amber)',
-    sources: ['ai', 'shared', 'density'],
+    sources: ['ai', 'saved_estimate', 'density'],
   },
   {
     key: 'confirmed',
-    title: 'Confirmed',
-    note: 'From a package label or you. Still editable.',
+    title: 'Confirmed and shared defaults',
+    note: 'Curated defaults, package labels, and factors confirmed by an admin.',
     dot: 'var(--green)',
-    sources: ['package_label', 'confirmed', 'set'],
+    sources: ['package_label', 'confirmed', 'shared'],
   },
 ];
 
-const ESTIMATES = ['ai', 'shared', 'density'];
+const ESTIMATES = ['ai', 'saved_estimate', 'density'];
+const formatPrice = value => new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', maximumFractionDigits: 4,
+}).format(value);
+const hasInventoryIssue = row => row.inventory_issue_counts?.dishes > 0 || row.inventory_issue_counts?.invoiceLines > 0;
 
 export default function PosConversions() {
   const { adminFetch } = useAdminFetch();
@@ -55,6 +59,7 @@ export default function PosConversions() {
   const [restaurants, setRestaurants] = useState([]);
   const [rows, setRows] = useState(null);
   const [values, setValues] = useState({});
+  const [sources, setSources] = useState({});
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
@@ -86,6 +91,7 @@ export default function PosConversions() {
 
     setRows(null);
     setValues({});
+    setSources({});
     setMessage('');
 
     if (restaurantId) {
@@ -111,21 +117,23 @@ export default function PosConversions() {
 
   const keyOf = (row) => `${row.ingredient_id}:${row.from}`;
 
-  async function save(row, confirm) {
+  async function save(row) {
     const key = keyOf(row);
     const factor = Number(values[key] ?? row.factor);
+    const { basis, evidence } = sources[key] ?? {};
 
     setBusy(key);
     setMessage('');
 
     try {
-      const result = await request('/api/admin/pos-conversions', {
+      await request('/api/admin/pos-conversions', {
         restaurantId,
         ingredientId: row.ingredient_id,
         fromUnit: row.from,
         toUnit: row.to,
         factor,
-        confirm,
+        basis,
+        evidence,
       });
       const json = await request(
         `/api/admin/pos-conversions?restaurantId=${restaurantId}`
@@ -137,9 +145,30 @@ export default function PosConversions() {
         delete next[key];
         return next;
       });
-      setMessage(result.usage?.error
-        ? `Saved ${row.name}. Recounting failed: ${result.usage.error}. It retries on the next run.`
-        : `Saved ${row.name}. Past dishes were recounted.`);
+      setSources(old => {
+        const next = { ...old };
+        delete next[key];
+        return next;
+      });
+      setMessage(`Saved ${row.name}. Use Rebuild now to check which issues clear.`);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function rebuildNow() {
+    setBusy('rebuild');
+    setMessage('');
+    try {
+      const result = await request('/api/admin/pos-conversions', { action: 'rebuild', restaurantId });
+      const { rows: refreshed } = await request(`/api/admin/pos-conversions?restaurantId=${restaurantId}`);
+      setRows(refreshed);
+      const remaining = refreshed.filter(hasInventoryIssue).length;
+      setMessage(result.rebuilt
+        ? `Inventory rebuilt. ${remaining} conversion groups remain open.`
+        : result.reason);
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -154,8 +183,10 @@ export default function PosConversions() {
       String(values[key]) !== String(row.factor ?? '');
     const [label, bg, fg] = SOURCES[row.source];
     const estimate = ESTIMATES.includes(row.source);
-    const confirm = estimate && !edited;
-    const showButton = row.source === 'missing' || estimate || edited;
+    const showButton = hasInventoryIssue(row) || row.source === 'missing' || estimate || edited;
+    const { basis = '', evidence = '' } = sources[key] ?? {};
+    const changeSource = patch => setSources(old => ({ ...old, [key]: { ...old[key], ...patch } }));
+    const { dishes = 0, invoiceLines = 0 } = row.inventory_issue_counts ?? {};
     const used = [
       row.waiting ? `${row.waiting} waiting` : '',
       row.dishes.join(', ') +
@@ -175,13 +206,37 @@ export default function PosConversions() {
           <strong>{row.name}</strong>
           {used && <span>{used}</span>}
           {row.note && <span className="pc-note">{row.note}</span>}
-          {(row.inventory_issues || []).map(issue => (
-            <span className="pc-note" key={issue.key}>
-              {issue.invoice_item_id
-                ? `Invoice line ${issue.invoice_item_id}`
-                : `Dish ${issue.dish_id}, recipe component ${issue.recipe_component_id}`}
-            </span>
-          ))}
+          {hasInventoryIssue(row) && <span>Open · {dishes} dishes · {invoiceLines} invoice lines</span>}
+          {(row.invoice_lines ?? []).map(line => {
+            const purchase = line.purchase_quantity != null && line.purchase_unit;
+            const quantity = purchase ? line.purchase_quantity : line.quantity;
+            const unit = purchase ? line.purchase_unit : line.unit;
+            const purchasePrice = purchase && line.purchase_unit_price != null;
+            const price = purchasePrice ? line.purchase_unit_price : line.unit_cost;
+            const priceUnit = purchasePrice ? line.purchase_unit : line.unit;
+            return (
+              <span className="pc-note" key={line.id}>
+                {line.item_name} · {quantity ?? 'Quantity unavailable'} {unit || ''}
+                {price != null && ` · ${formatPrice(price)} per ${priceUnit || 'unit'}`}
+                {line.package_description && ` · ${line.package_description}`}
+                {!line.package_description && line.package_quantity != null &&
+                  ` · Package ${line.package_quantity} ${line.package_unit || ''}`}
+                {line.package_validation_status && ` · ${line.package_validation_status.replaceAll('_', ' ')}`}
+              </span>
+            );
+          })}
+          {row.suggestion && (
+            <details open>
+              <summary>AI estimate · 1 {row.suggestion.from} = {row.suggestion.factor} {row.suggestion.to}</summary>
+              <p>{row.suggestion.definition}</p>
+              <p>{row.suggestion.assumptions}</p>
+              {row.suggestion.evidence && (
+                <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                  {JSON.stringify(row.suggestion.evidence, null, 2)}
+                </pre>
+              )}
+            </details>
+          )}
         </div>
         <span className="pc-qty">1 <em>{row.from}</em></span>
         <span className="pc-eq" aria-hidden="true">=</span>
@@ -208,14 +263,28 @@ export default function PosConversions() {
           {showButton && (
             <button
               type="button"
-              className={confirm ? 'om-btn pc-btn' : 'om-pri pc-btn'}
-              disabled={Boolean(busy) || !(Number(value) > 0)}
-              onClick={() => save(row, confirm)}
+              className="om-pri pc-btn"
+              disabled={Boolean(busy) || !(Number(value) > 0) || !basis || !evidence.trim()}
+              onClick={() => save(row)}
             >
-              {busy === key ? 'Saving…' : confirm ? 'Confirm' : 'Save'}
+              {busy === key ? 'Saving…' : estimate ? (edited ? 'Edit and confirm' : 'Confirm') : 'Save confirmed factor'}
             </button>
           )}
         </span>
+        {showButton && (
+          <div className="pc-evidence">
+            <select aria-label={`Basis for ${row.name}`} className="om-field" value={basis}
+              disabled={Boolean(busy)} onChange={event => changeSource({ basis: event.target.value })}>
+              <option value="">Choose basis</option>
+              <option value="package_label">Package label</option>
+              <option value="measured">Measurement</option>
+            </select>
+            <input aria-label={`Evidence for ${row.name}`} className="om-field"
+              placeholder="Enter the label, invoice, or measurement you checked"
+              value={evidence} disabled={Boolean(busy)}
+              onChange={event => changeSource({ evidence: event.target.value })} />
+          </div>
+        )}
       </div>
     );
   }
@@ -232,13 +301,15 @@ export default function PosConversions() {
         .om-app .pc-head h2 { margin: 0; font-size: 15px; font-weight: 800; }
         .om-app .pc-head span:last-child { font-size: 12.5px; color: var(--muted); }
         .om-app .pc-dot { width: 10px; height: 10px; border-radius: 50%; }
-        .om-app .pc-row, .om-app .pc-cols { display: grid; grid-template-columns: minmax(0, 1.5fr) 140px 24px 200px 140px 110px; gap: 16px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
+        .om-app .pc-row, .om-app .pc-cols { display: grid; grid-template-columns: minmax(0, 1.5fr) 140px 24px 200px 140px 150px; gap: 16px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
         .om-app .pc-cols { padding-top: 9px; padding-bottom: 9px; font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; letter-spacing: 0.1em; color: var(--muted); }
         .om-app .pc-row[data-focus] { background: var(--accent-tint); }
         .om-app .pc-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
         .om-app .pc-name strong { font-size: 14.5px; }
         .om-app .pc-name span { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
         .om-app .pc-note { font-style: italic; }
+        .om-app .pc-evidence { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+        .om-app .pc-evidence input { flex: 1; min-width: min(100%, 220px); }
         .om-app .pc-qty { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: var(--panel); font: 600 14px 'IBM Plex Mono', monospace; }
         .om-app .pc-qty em { font-style: normal; font-weight: 500; color: var(--muted); }
         .om-app .pc-eq { font: 700 16px 'IBM Plex Mono', monospace; color: var(--muted); text-align: center; }
@@ -261,7 +332,7 @@ export default function PosConversions() {
         <PageHead
           kicker="PLATFORM"
           title="Conversions"
-          sub={isPhone ? undefined : 'Where a recipe unit does not match how you buy and count it. Change a number and past dishes are recounted.'}
+          sub={isPhone ? undefined : 'Where a recipe unit does not match how you buy and count it. Confirm a factor and rebuild inventory.'}
         >
           <select
             aria-label="Restaurant"
@@ -290,6 +361,11 @@ export default function PosConversions() {
             onChange={(event) => setSearch(event.target.value)}
             style={{ width: isPhone ? '100%' : 220, borderRadius: 20 }}
           />
+          {restaurantId && (
+            <button type="button" className="om-btn" disabled={Boolean(busy)} onClick={rebuildNow}>
+              {busy === 'rebuild' ? 'Rebuilding…' : 'Rebuild now'}
+            </button>
+          )}
         </PageHead>
 
         {message && <p role="status" style={{ margin: 0, fontSize: 13 }}>{message}</p>}
@@ -310,8 +386,10 @@ export default function PosConversions() {
           </p>
         )}
 
-        {rows && GROUPS.map((group) => {
-          const list = shown.filter((row) => group.sources.includes(row.source));
+        {rows && [{ key: 'open', title: 'Open inventory issues', dot: 'var(--accent)' }, ...GROUPS].map((group) => {
+          const list = shown.filter(row => group.key === 'open'
+            ? hasInventoryIssue(row)
+            : !hasInventoryIssue(row) && group.sources.includes(row.source));
 
           if (!list.length) return null;
 
