@@ -56,6 +56,28 @@ test('save requires real evidence and writes a confirmed can factor exactly once
   }]]);
 });
 
+test('reviewed estimates require evidence and keep their basis when saved', async () => {
+  const calls = [];
+  const query = {
+    select: () => query, eq: () => query,
+    maybeSingle: async () => ({ data: { unit: 'oz' } }),
+  };
+  const db = { from: () => query, rpc: async (name, args) => { calls.push([name, args]); return {}; } };
+  const input = { ingredientId: 'test-product', fromUnit: 'slice', toUnit: 'oz',
+    factor: 1.25, basis: 'reviewed_estimate' };
+  await assert.rejects(saveConfirmedInventoryConversion(db, 'maple', input), /enter the evidence/);
+  await assert.rejects(saveConfirmedInventoryConversion(db, 'maple', {
+    ...input, basis: 'estimated', evidence: 'Fixture supplier specification',
+  }), /choose a basis/i);
+  await saveConfirmedInventoryConversion(db, 'maple', {
+    ...input, evidence: ' Fixture supplier specification ',
+  });
+  assert.deepEqual(calls, [['save_pos_conversion', {
+    p_restaurant_id: 'maple', p_ingredient_id: 'test-product', p_from: 'slice', p_to: 'oz',
+    p_factor: 1.25, p_basis: 'reviewed_estimate', p_evidence: 'Fixture supplier specification',
+  }]]);
+});
+
 test('Rebuild now bypasses POS when disabled, and waits for an enabled POS rebuild', async () => {
   let enabled = false;
   let ready = false;

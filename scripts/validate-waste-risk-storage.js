@@ -1181,3 +1181,13 @@ test('confirmed conversions support cans on either side while rejecting unknown 
   bad(`insert into public.ingredient_unit_conversions(from_unit,to_unit)
     values ('can','unknown');`, /ingredient_unit_conversions_to_unit_check/);
 });
+
+test('conversion basis accepts reviewed estimates and preserves existing bases', () => {
+  q(`begin;
+    insert into public.ingredient_unit_conversions(from_unit,to_unit,basis)
+      values ('can','fl oz','reviewed_estimate'), ('can','fl oz','estimated'),
+             ('can','fl oz','package_label'), ('can','fl oz','measured');
+    rollback;`);
+  bad(`insert into public.ingredient_unit_conversions(from_unit,to_unit,basis)
+    values ('can','fl oz','unrecognized');`, /ingredient_unit_conversions_basis_check/);
+});

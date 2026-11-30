@@ -11,6 +11,7 @@ const SOURCES = {
   saved_estimate: ['Saved estimate', 'var(--amber-tint)', 'var(--amber)'],
   density: ['Typical density', 'var(--amber-tint)', 'var(--amber)'],
   package_label: ['Package label', 'var(--green-tint)', 'var(--green)'],
+  reviewed_estimate: ['Reviewed estimate', 'var(--green-tint)', 'var(--green)'],
   confirmed: ['You confirmed', 'var(--green-tint)', 'var(--green)'],
 };
 
@@ -32,9 +33,9 @@ const GROUPS = [
   {
     key: 'confirmed',
     title: 'Confirmed and shared defaults',
-    note: 'Curated defaults, package labels, and factors confirmed by an admin.',
+    note: 'Curated defaults, package labels, measurements, and estimates reviewed by an admin.',
     dot: 'var(--green)',
-    sources: ['package_label', 'confirmed', 'shared'],
+    sources: ['package_label', 'confirmed', 'reviewed_estimate', 'shared'],
   },
 ];
 
@@ -117,10 +118,9 @@ export default function PosConversions() {
 
   const keyOf = (row) => `${row.ingredient_id}:${row.from}`;
 
-  async function save(row) {
+  async function save(row, { basis, evidence }) {
     const key = keyOf(row);
     const factor = Number(values[key] ?? row.factor);
-    const { basis, evidence } = sources[key] ?? {};
 
     setBusy(key);
     setMessage('');
@@ -184,7 +184,11 @@ export default function PosConversions() {
     const [label, bg, fg] = SOURCES[row.source];
     const estimate = ESTIMATES.includes(row.source);
     const showButton = hasInventoryIssue(row) || row.source === 'missing' || estimate || edited;
-    const { basis = '', evidence = '' } = sources[key] ?? {};
+    const reviewableEstimate = row.source === 'ai' || row.source === 'saved_estimate';
+    const { basis = reviewableEstimate ? 'reviewed_estimate' : '', evidence = '' } = sources[key] ?? {};
+    const saveLabel = basis === 'reviewed_estimate'
+      ? (edited ? 'Edit and confirm' : 'Confirm')
+      : 'Save confirmed factor';
     const changeSource = patch => setSources(old => ({ ...old, [key]: { ...old[key], ...patch } }));
     const { dishes = 0, invoiceLines = 0 } = row.inventory_issue_counts ?? {};
     const used = [
@@ -265,9 +269,9 @@ export default function PosConversions() {
               type="button"
               className="om-pri pc-btn"
               disabled={Boolean(busy) || !(Number(value) > 0) || !basis || !evidence.trim()}
-              onClick={() => save(row)}
+              onClick={() => save(row, { basis, evidence })}
             >
-              {busy === key ? 'Saving…' : estimate ? (edited ? 'Edit and confirm' : 'Confirm') : 'Save confirmed factor'}
+              {busy === key ? 'Saving…' : saveLabel}
             </button>
           )}
         </span>
@@ -276,11 +280,14 @@ export default function PosConversions() {
             <select aria-label={`Basis for ${row.name}`} className="om-field" value={basis}
               disabled={Boolean(busy)} onChange={event => changeSource({ basis: event.target.value })}>
               <option value="">Choose basis</option>
+              {reviewableEstimate && <option value="reviewed_estimate">Reviewed estimate</option>}
               <option value="package_label">Package label</option>
               <option value="measured">Measurement</option>
             </select>
             <input aria-label={`Evidence for ${row.name}`} className="om-field"
-              placeholder="Enter the label, invoice, or measurement you checked"
+              placeholder={basis === 'reviewed_estimate'
+                ? 'Describe the evidence you checked for the estimate'
+                : 'Enter the label, invoice, or measurement you checked'}
               value={evidence} disabled={Boolean(busy)}
               onChange={event => changeSource({ evidence: event.target.value })} />
           </div>

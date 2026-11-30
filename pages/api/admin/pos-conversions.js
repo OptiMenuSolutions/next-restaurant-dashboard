@@ -32,6 +32,7 @@ const ORDER = {
   saved_estimate: 1,
   density: 1,
   package_label: 2,
+  reviewed_estimate: 2,
   confirmed: 2,
 };
 
@@ -196,9 +197,11 @@ async function conversionRows(restaurantId) {
         const ai = id ? ais.get(id) : null;
 
         if (local) {
-          source = local.basis === 'package_label'
-            ? 'package_label'
-            : local.basis === 'estimated' ? 'saved_estimate' : 'confirmed';
+          source = ({
+            package_label: 'package_label',
+            estimated: 'saved_estimate',
+            reviewed_estimate: 'reviewed_estimate',
+          })[local.basis] ?? 'confirmed';
           note = local.evidence || null;
         } else if (String(id || '').startsWith('shared:')) {
           source = 'shared';

@@ -224,7 +224,9 @@ before(async () => {
           'fl oz','cup','pt','qt','gal','ml','l','tsp','tbsp')),
       to_unit text constraint ingredient_unit_conversions_to_unit_check
         check (to_unit in ('each','oz','lb','g','kg',
-          'fl oz','cup','pt','qt','gal','ml','l','tsp','tbsp'))
+          'fl oz','cup','pt','qt','gal','ml','l','tsp','tbsp')),
+      basis text constraint ingredient_unit_conversions_basis_check
+        check (basis in ('package_label', 'measured', 'estimated'))
     );
     create function public.commit_inventory_build(uuid,uuid,jsonb,jsonb)
     returns jsonb language plpgsql set search_path='' as $$
@@ -242,6 +244,7 @@ before(async () => {
     '20261128211027_preserve_dish_picks_when_candidates_shrink.sql',
     '20261129141146_allow_empty_dish_retry.sql',
     '20261129144024_allow_confirmed_can_conversions.sql',
+    '20261130015455_allow_reviewed_estimate_conversion_basis.sql',
   ]) {
     q(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }

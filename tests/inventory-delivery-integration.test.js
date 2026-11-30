@@ -761,3 +761,42 @@ test('rebuild accepts a curated shared factor and skips an AI-only factor for th
   assert.equal(rebuilt.rows.find(row => row.invoice_item_id === line.id).remaining_qty, 24);
   assert.deepEqual(rebuilt.conversionIssues, []);
 });
+
+test('both inventory builds exclude saved estimates until reviewed and still use curated defaults', async () => {
+  const saved = {
+    id: 'saved-factor', ingredient_id: 'sauce', from_unit: 'can',
+    to_unit: 'fl oz', factor: 10, basis: 'estimated',
+  };
+  const ingredient = {
+    id: 'sauce', name: 'Tomato Sauce', unit: 'fl oz', ingredient_unit_conversions: [saved],
+  };
+  const line = { id: 'saved-estimate-line', ingredient_id: ingredient.id, ingredients: ingredient,
+    unit: 'can', quantity: 2, unit_cost: 3 };
+  const db = inventoryDatabase({ addInvoiceItem: line });
+  const rebuilds = [
+    () => calculateInventory(db, RID, '2026-11-05'),
+    () => calculateInventoryAsOf(db, RID, BOUNDARY, EASTERN),
+  ];
+
+  for (const rebuild of rebuilds) {
+    const result = await rebuild();
+    assert.equal(result.rows.some(row => row.invoice_item_id === line.id), false);
+    assert.equal(result.conversionIssues[0].invoice_item_id, line.id);
+  }
+
+  ingredient.ingredient_conversion_default_links = [{
+    ingredient_conversion_defaults: { id: 'shared', from_unit: 'can', to_unit: 'fl oz', factor: 12 },
+  }];
+  for (const rebuild of rebuilds) {
+    const result = await rebuild();
+    assert.equal(result.rows.find(row => row.invoice_item_id === line.id).remaining_qty, 24);
+    assert.deepEqual(result.conversionIssues, []);
+  }
+
+  saved.basis = 'reviewed_estimate';
+  for (const rebuild of rebuilds) {
+    const result = await rebuild();
+    assert.equal(result.rows.find(row => row.invoice_item_id === line.id).remaining_qty, 20);
+    assert.deepEqual(result.conversionIssues, []);
+  }
+});
