@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import AdminShell, { PageHead } from '../../components/admin/AdminShell';
 import { useAdminFetch } from '../../lib/admin/useAdminFetch';
@@ -59,6 +60,7 @@ export default function PosConversions() {
 
   const [restaurants, setRestaurants] = useState([]);
   const [rows, setRows] = useState(null);
+  const [unlinked, setUnlinked] = useState(null);
   const [values, setValues] = useState({});
   const [sources, setSources] = useState({});
   const [search, setSearch] = useState('');
@@ -104,7 +106,17 @@ export default function PosConversions() {
     return () => { live = false; };
   }, [restaurantId, adminFetch]);
 
-  // Land on the ingredient the usage page sent you to.
+  useEffect(() => {
+    let live = true;
+    setUnlinked(null);
+    if (restaurantId) {
+      request(`/api/admin/pos-conversions?restaurantId=${restaurantId}&view=unlinked`)
+        .then(({ lines }) => { if (live) setUnlinked({ restaurantId, lines }); })
+        .catch((error) => { if (live) setUnlinked({ restaurantId, error: error.message }); });
+    }
+    return () => { live = false; };
+  }, [restaurantId, adminFetch]);
+
   useEffect(() => {
     if (!rows || !focus) return;
 
@@ -374,6 +386,31 @@ export default function PosConversions() {
             </button>
           )}
         </PageHead>
+
+        {restaurantId && (
+          <section className="om-card" aria-label="Unlinked invoice lines" style={{ padding: 16, marginBottom: 16 }}>
+            <strong>Unlinked invoice lines{unlinked?.restaurantId === restaurantId &&
+              unlinked.lines && ` · ${unlinked.lines.length}`}</strong>
+            {unlinked?.restaurantId !== restaurantId ? <p>Loading…</p> : unlinked.error ? (
+              <p role="alert">{unlinked.error}</p>
+            ) : unlinked.lines.length ? (
+              <ul>
+                {unlinked.lines.map(line => (
+                  <li key={line.id}>
+                    <Link href={{
+                      pathname: '/admin/invoice-review',
+                      query: { restaurantId, invoiceId: line.invoice_id },
+                    }}>
+                      {line.item_name}
+                    </Link>
+                    {' · '}{[line.quantity, line.unit].filter(value => value != null).join(' ')}
+                    {' · '}{[line.invoices.date, line.invoices.supplier, line.invoices.number].filter(Boolean).join(' · ')}
+                  </li>
+                ))}
+              </ul>
+            ) : <p>None for this restaurant.</p>}
+          </section>
+        )}
 
         {message && <p role="status" style={{ margin: 0, fontSize: 13 }}>{message}</p>}
 

@@ -269,6 +269,16 @@ export default withAdminAuth(async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
+      if (req.query.view === 'unlinked') {
+        const lines = await allRows(() => db.from('invoice_items')
+          .select('id,invoice_id,item_name,quantity,unit,invoices!inner(restaurant_id,date,number,supplier)')
+          .eq('invoices.restaurant_id', restaurantId)
+          .is('ingredient_id', null)
+          .order('id'));
+        lines.sort((a, b) => String(b.invoices.date ?? '').localeCompare(String(a.invoices.date ?? ''))
+          || String(a.item_name ?? '').localeCompare(String(b.item_name ?? '')));
+        return res.json({ lines });
+      }
       return res.json({ rows: await conversionRows(restaurantId) });
     }
 

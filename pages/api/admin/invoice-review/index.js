@@ -13,16 +13,27 @@ const supabase = createClient(
 export default withAdminAuth(async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
 
+  const { restaurantId, invoiceId } = req.query ?? {};
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const focused = restaurantId !== undefined || invoiceId !== undefined;
+  if (focused && (
+    typeof restaurantId !== 'string' || !uuid.test(restaurantId) ||
+    typeof invoiceId !== 'string' || !uuid.test(invoiceId)
+  )) {
+    return res.status(400).json({ error: 'Select a restaurant and invoice.' });
+  }
+
   try {
-    // ── 1. Fetch all unreviewed invoices ──────────────────────────────────────
-    const { data: invoices, error: invErr } = await supabase
+    let invoiceQuery = supabase
       .from('invoices')
-      .select('id, restaurant_id, supplier, number, date, amount, file_url, created_at')
-      .eq('reviewed', false)
-      .eq('is_sample', false)
-      .order('date', { ascending: false });
+      .select('id, restaurant_id, supplier, number, date, amount, file_url, created_at, reviewed');
+    invoiceQuery = focused
+      ? invoiceQuery.eq('restaurant_id', restaurantId).eq('id', invoiceId)
+      : invoiceQuery.eq('reviewed', false).eq('is_sample', false);
+    const { data: invoices, error: invErr } = await invoiceQuery.order('date', { ascending: false });
 
     if (invErr) throw invErr;
+    if (focused && !invoices?.length) return res.status(404).json({ error: 'Invoice not found for this restaurant.' });
     if (!invoices?.length) return res.status(200).json({ groups: [] });
 
     const invoiceIds     = invoices.map(i => i.id);

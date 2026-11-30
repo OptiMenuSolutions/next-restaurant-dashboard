@@ -5,6 +5,7 @@
 // Mark reviewed per invoice — reviewed invoices drop out of the queue.
 
 import { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/router';
 import AdminLayout from '../../components/admin/AdminLayout';
 import { useAdminFetch } from '../../lib/admin/useAdminFetch';
 import InvoiceMatchConflicts from '../../components/admin/InvoiceMatchConflicts';
@@ -310,7 +311,7 @@ function InvoiceCard({ invoice, ingredients, step, onSave, onMarkReviewed, savin
               {saving ? 'Saving…' : 'Save Changes'}
             </button>
           )}
-          {step === 'matches' && !hasChanges && expanded && (
+          {step === 'matches' && !hasChanges && expanded && !invoice.reviewed && (
             <button
               onClick={() => onMarkReviewed(invoice.id)}
               disabled={marking}
@@ -566,6 +567,8 @@ function InvoiceCard({ invoice, ingredients, step, onSave, onMarkReviewed, savin
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function InvoiceReviewPage() {
+  const router = useRouter();
+  const { restaurantId, invoiceId } = router.query;
   const { adminFetch } = useAdminFetch();
   const [groups, setGroups]   = useState([]);
   const [loading, setLoading] = useState(true);
@@ -583,20 +586,29 @@ export default function InvoiceReviewPage() {
     setTimeout(() => setToast(null), 3500);
   }
 
-  async function load() {
+  useEffect(() => {
+    if (!router.isReady) return;
+    let live = true;
+    const focused = typeof restaurantId === 'string' && typeof invoiceId === 'string';
+    const query = focused ? `?${new URLSearchParams({ restaurantId, invoiceId })}` : '';
     setLoading(true);
-    try {
-      const res  = await adminFetch('/api/admin/invoice-review');
-      const json = await res.json();
-      setGroups(json.groups || []);
-    } catch (err) {
-      showToast('Failed to load invoices: ' + err.message, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => { load(); }, []);
+    setGroups([]);
+    setStep(focused ? 'matches' : 'numbers');
+    setExpandedId(focused ? invoiceId : null);
+    (async () => {
+      try {
+        const res = await adminFetch(`/api/admin/invoice-review${query}`);
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Invoice review is unavailable.');
+        if (live) setGroups(json.groups || []);
+      } catch (err) {
+        if (live) showToast('Failed to load invoices: ' + err.message, 'error');
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => { live = false; };
+  }, [router.isReady, restaurantId, invoiceId, adminFetch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -701,7 +713,7 @@ export default function InvoiceReviewPage() {
             <p style={p.subtitle}>
               {loading ? 'Loading…' : totalInvoices === 0
                 ? 'All caught up — no unreviewed invoices.'
-                : `${totalInvoices} unreviewed invoice${totalInvoices !== 1 ? 's' : ''} · ${totalItems} line item${totalItems !== 1 ? 's' : ''}`}
+                : `${totalInvoices} ${invoiceId ? '' : 'unreviewed '}invoice${totalInvoices !== 1 ? 's' : ''} · ${totalItems} line item${totalItems !== 1 ? 's' : ''}`}
             </p>
           </div>
 
