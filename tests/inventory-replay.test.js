@@ -1,4 +1,4 @@
-import { batchOrder, inventoryExpiry } from '../lib/inventoryPolicy.js';
+import { batchOrder, inventoryExpiry, inventoryPolicyFor } from '../lib/inventoryPolicy.js';
 import { calculateInventory } from '../lib/currentInventory.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,6 +75,7 @@ function calculate({
   confirmations = [],
   timeZone = 'America/New_York',
   throughDate = '2026-11-05',
+  activation = null,
 } = {}) {
   const invoices = deliveries.map((item) => ({
     id: item.invoice_id,
@@ -105,7 +106,9 @@ function calculate({
     (item) => item.sale_date <= throughDate
   );
 
+  const policy = inventoryPolicyFor('r1', activation);
   const inputs = {
+    ...policy,
     invoiceItems: eligibleDeliveries,
     invoices,
     posSales: eligibleSales,
@@ -125,7 +128,10 @@ function calculate({
     new Date(`${throughDate}T12:00:00`),
     {},
     new Set(),
-    {}
+    {},
+    new Map(),
+    policy.effectiveDate,
+    policy.allowanceOn
   );
 
   return applyInventoryCounts(
@@ -726,4 +732,57 @@ test('new deliveries enter the order and undated stock stays last', () => {
   batches.push({ id: 'new', deliveryDate: '2026-11-04', shelfLife: 1 });
   assert.deepEqual(ids('2026-11-04'), ['new', 'old', 'tie', 'count']);
   assert.deepEqual(batches.map(b => b.id), ['count', 'old', 'tie', 'new']);
+});
+
+
+test('POS depletion uses the rate on each date exactly once', () => {
+  const options = {
+    deliveries: [delivery('a', '2026-11-01', 500)],
+    sales: [
+      sale('a', '2026-11-02', 100),
+      sale('b', '2026-11-03', 100),
+      sale('c', '2026-11-04', 100),
+    ],
+  };
+  const activation = {
+    restaurant_id: 'r1', effective_date: '2026-11-03',
+    allowance_changes: [
+      { restaurant_id: 'r1', effective_date: '2026-11-04', allowance_bps: 500 },
+    ],
+  };
+  assert.equal(remaining(calculate(options), 'a'), 200);
+  const rows = calculate({ ...options, activation });
+  assert.equal(remaining(rows, 'a'), 192);
+  assert.equal(rows[0].invoicedQty, 500);
+  assert.equal(rows[0].unitCost, 0.25);
+  const replay = calculate({
+    ...options, activation,
+    counts: [physicalCount('check', '2026-11-02', 400)],
+  });
+  assert.equal(remaining(replay, 'a'), 192);
+});
+
+test('counts and confirmed disposal stay raw after activation', () => {
+  const options = {
+    activation: { restaurant_id: 'r1', effective_date: '2026-11-01' },
+    deliveries: [delivery('a', '2026-11-01', 500)],
+    sales: [sale('a', '2026-11-03', 100)],
+  };
+  assert.equal(remaining(calculate({
+    ...options, counts: [physicalCount('check', '2026-11-02', 300)],
+  }), 'a'), 197);
+  assert.equal(remaining(calculate({
+    ...options, confirmations: [confirmation('waste', 'a', '2026-11-04', 50)],
+  }), 'a'), 347);
+});
+
+test('allowance history rejects foreign, duplicate and invalid rates', () => {
+  const row = { restaurant_id: 'r1', effective_date: '2026-11-02', allowance_bps: 0 };
+  const policy = change => inventoryPolicyFor('r1', {
+    restaurant_id: 'r1', effective_date: '2026-11-01', allowance_changes: [change],
+  });
+  assert.equal(policy(row).allowanceOn('2026-11-02'), 0);
+  assert.throws(() => policy({ ...row, restaurant_id: 'r2' }), /mismatch/);
+  assert.throws(() => policy({ ...row, effective_date: '2026-11-01' }), /increasing/);
+  assert.throws(() => policy({ ...row, allowance_bps: -1 }), /Invalid/);
 });

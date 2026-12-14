@@ -526,5 +526,40 @@ test('a forecast crossing activation switches order only for later days', () => 
   }));
   assert.equal(risk(before, 20).remaining_allowance, 24);
   assert.equal(risk(mixed, 20).remaining_allowance, 8);
-  assert.equal(risk(mixed, 21).remaining_allowance, 16);
+  close(risk(mixed, 21).remaining_allowance, 16.48);
+  const zero = assess(input({
+    batches, inventoryActivation: {
+      restaurant_id: REST, effective_date: '2026-11-24', allowance_bps: 0,
+    },
+  }));
+  assert.equal(risk(zero, 21).remaining_allowance, 16);
+});
+
+
+test('risk freezes raw demand and reuses the original allowance once', () => {
+  const inventoryActivation = { restaurant_id: REST, effective_date: MON };
+  const first = assess(input({ inventoryActivation }));
+  close(risk(first, 20).risk_qty, 5.28);
+  const saved = first.frozen.demands[1];
+  assert.equal(saved.quantity, 8);
+  assert.equal(saved.basis.inventory_allowance_bps, 300);
+  const later = next(first, [batch(20, 30, '2026-11-25')], {
+    inventoryActivation: { ...inventoryActivation, allowance_changes: [
+      { restaurant_id: REST, effective_date: '2026-11-24', allowance_bps: 500 },
+    ] },
+  });
+  const replay = assess(later);
+  close(risk(replay, 20).remaining_allowance, 16.48);
+  assert.deepEqual(replay.frozen.demands, first.frozen.demands);
+  const corrected = reassess(later, correction('confirmed_closure'));
+  close(risk(corrected, 20).remaining_allowance, 8.24);
+});
+
+test('previously frozen demand stays at zero allowance across activation', () => {
+  const original = assess(input());
+  const replay = assess(next(original, [batch(20, 30, '2026-11-25')], {
+    inventoryActivation: { restaurant_id: REST, effective_date: '2026-11-24' },
+  }));
+  assert.equal(risk(replay, 20).remaining_allowance, 16);
+  assert.deepEqual(replay.frozen.demands, original.frozen.demands);
 });
