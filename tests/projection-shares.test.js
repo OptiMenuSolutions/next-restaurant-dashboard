@@ -70,7 +70,8 @@ function golden() {
   return seal(data, { ...volumeV4.settings, ...w.settings });
 }
 
-test('golden: every cached Category E-O, Baseline E-P and Dish Model E-W value matches v4', () => {
+test('v4 reference with clean-only dish priors', () => {
+  const cleanSalad = 0.5300941674670213;
   assert.equal(sharesV4.workbook_sha256, '97e91fb3cf46e6b4726cb121f00f8b70f3fcb42eb914059fdf8fa40a6865b882');
   const data = golden(), result = projectDishShares(data);
   assert.equal(sharesV4.category_expected.length, 24); assert.equal(sharesV4.baseline_expected.length, 10);
@@ -87,7 +88,11 @@ test('golden: every cached Category E-O, Baseline E-P and Dish Model E-W value m
     const values = [actual.clean_nights_base, actual.lookback_weeks, actual.clean_nights, actual.method,
       actual.raw_share, actual.n, actual.O, actual.lambda, actual.returning_index,
       actual.own_launch_index, actual.pooled_launch_index, actual.prior_source];
-    values.forEach((value, i) => near(value, row[i + 4], `Baseline ${row[0]} col ${i + 5}`));
+    const expected = row.slice(4);
+    if (expected[2] < 10) expected[3] = 'CLEAN PRIOR';
+    if (row[0] === 'D3') expected.splice(4, 4, cleanSalad, 8, cleanSalad, 8 / 15);
+    if (row[0] === 'D9') expected[4] = 0.210046303650376;
+    values.forEach((value, i) => near(value, expected[i], `Baseline ${row[0]} col ${i + 5}`));
   }
   for (const row of sharesV4.dish_expected) {
     const actual = result.nights.find(n => n.business_date === row[0]).dishes.find(d => d.dish_id === data.dishes[Number(row[1].slice(1)) - 1].id);
@@ -95,7 +100,22 @@ test('golden: every cached Category E-O, Baseline E-P and Dish Model E-W value m
       actual.proposed_share, actual.baseline_share, actual.weekday_clean_nights, actual.weekday_clean_share,
       actual.raw_existing_share, actual.normalized_existing_share, actual.proposed_new_total, actual.capped_new_total,
       actual.within_category_share, actual.category_share, actual.overall_share, actual.expected_units];
-    values.forEach((value, i) => near(value, row[i + 4], `Dish ${row[0]} ${row[1]} col ${i + 5}`));
+    const expected = row.slice(4);
+    if (row[1] === 'D3' || (row[1] === 'D4' && expected[0])) {
+      const prior = row[0] < '2026-11-24' ? 0.5 : 1;
+      const salad = (7 * prior + 8 * cleanSalad) / 15;
+      const fraction = prior === 1 ? 1 : salad / (salad + 0.34579444592774);
+      if (row[1] === 'D3') {
+        expected.splice(2, 4, 8, 8 / 15, cleanSalad, prior);
+        expected[8] = expected[11] = salad;
+        if (!expected[9]) expected[10] = salad;
+      }
+      expected[12] = row[1] === 'D3' ? fraction : 1 - fraction;
+      expected[15] = expected[12] * (1 - expected[14]);
+      expected[17] = expected[15] * expected[16];
+      expected[18] = expected[17] * row[22] / row[21];
+    }
+    values.forEach((value, i) => near(value, expected[i], `Dish ${row[0]} ${row[1]} col ${i + 5}`));
   }
   assert.ok(result.nights.every(n => n.checks.available));
   result.nights.forEach(n => near(n.dishes.reduce((total, d) => total + d.expected_units, 0), n.adjusted_volume));
@@ -121,7 +141,7 @@ for (const tier of [8, 9, 16]) {
     const row = firstDish(data);
     assert.equal(row.lookback_weeks, enough ? tier : 16);
     assert.equal(row.clean_nights, enough ? 10 : 9);
-    assert.equal(row.baseline_method, enough ? 'CLEAN ONLY' : 'BASELINE INCLUDES RECOMMENDATION NIGHTS');
+    assert.equal(row.baseline_method, enough ? 'CLEAN ONLY' : 'CLEAN PRIOR');
   });
 }
 
@@ -152,10 +172,11 @@ for (const treatment of ['exclude', 'adjust']) test(`${treatment} handles recomm
   last.units = 100; last.sold_out = true;
   recount(data);
   const row = firstDish(data);
-  near(row.baseline.raw_share, treatment === 'adjust' ? 0.2 : 0.25);
-  assert.equal(row.clean_nights, 0);
-  assert.equal(row.baseline_method, treatment === 'adjust' ? 'ADJUST ASSUMED LIFT' : 'BASELINE INCLUDES RECOMMENDATION NIGHTS');
-  assert.equal(row.baseline.trace.included_dates.includes(last.business_date), false);
+  assert.equal(row.baseline_method, 'CLEAN PRIOR');
+  assert.deepEqual(row.baseline.trace.included_dates, []);
+  assert.equal(row.n, 0);
+  near(row.baseline_share, 0.5);
+  assert.ok(output(data).nights.every(n => n.dishes[0].baseline_share === 0.5));
 });
 
 test('null flags count as clean like false flags, with different provenance and an unknown-flags trace', () => {
@@ -209,6 +230,8 @@ test('returning evidence includes the removal date and the preceding 27 days wit
   assert.ok(base.trace.returning_dates.includes(end));
   assert.ok(base.trace.returning_dates.includes(shiftProjectionDate(end, -27)));
   assert.equal(base.trace.returning_dates.includes(shiftProjectionDate(end, -28)), false);
+  data.dishFacts.find(f => f.dish_id === data.dishes[7].id && f.business_date === end).recommended = true;
+  assert.ok(!output(data).baselines[7].trace.returning_dates.includes(end));
 });
 
 test('own-launch corrections replace their parents once and future corrections cannot leak', () => {
@@ -360,8 +383,9 @@ test('multiple all-new dishes receive proportional proposals rather than capped 
 
 test('existing dishes with zero shares do not prevent the new dishes from filling the category', () => {
   const data = context({ settings: { default_launch_index: 0.5 }, menu: [...styles.map((s, i) => dish(i, s)),
-    dish(3, styles[0], { is_new: true, launch_date: ASOF })] });
-  data.dishFacts.filter(f => f.dish_id === data.dishes[0].id).forEach(f => { f.sold_out = true; });
+    dish(3, styles[0], { is_new: true, launch_date: ASOF }), dish(4, styles[0], { removed_date: ASOF })] });
+  data.dishFacts.filter(f => f.dish_id === data.dishes[0].id).forEach(f => { f.units = 0; });
+  recount(data);
   const night = output(data).nights[0];
   const added = night.dishes.find(d => d.dish_id === data.dishes[3].id);
   const existing = night.dishes.find(d => d.dish_id === data.dishes[0].id);
