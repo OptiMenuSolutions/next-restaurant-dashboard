@@ -17,7 +17,9 @@ const lit = v => `'${JSON.stringify(v).replaceAll("'","''")}'::jsonb`;
 const bad = (sql,re) => assert.throws(()=>q(sql),e=>re.test(e.stderr||e.message));
 const read = i => JSON.parse(q(`set role service_role; select public.waste_projection_read(
   '${REST}','${i.inventoryCutoff}',array['${BATCH}']::uuid[],'${i.assessedAt}');`));
-const rpcSql = (name,p) => name==='waste_projection_read'
+const rpcSql = (name,p) => name==='restaurant_inventory_policy'
+  ? `coalesce(public.restaurant_inventory_policy('${p.p_restaurant_id}'::uuid),'null'::jsonb)`
+  : name==='waste_projection_read'
   ? `public.waste_projection_read('${p.target}','${p.cutoff}',array[${p.batch_ids.map(x=>`'${x}'`).join(',')}]::uuid[],'${p.at_time}')`
   : `public.waste_projection_commit('${p.target}','${p.request_id}',${p.expected_version},${lit(p.snapshot)},${lit(p.outcome)},${p.correction?lit(p.correction):'null'})`;
 const client={rpc:async(name,p)=>{

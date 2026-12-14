@@ -713,9 +713,9 @@ test('sales and count replay switch batch order on the same day', () => {
 
 test('inventory rejects another restaurant activation before reading sales', async () => {
   await assert.rejects(
-    calculateInventory(null, 'r1', '2026-11-03', null, null, {
-      restaurant_id: 'r2', effective_date: '2026-11-03',
-    }),
+    calculateInventory({
+      rpc: async () => ({ data: { restaurant_id: 'r2', effective_date: '2026-11-03' } }),
+    }, 'r1', '2026-11-03'),
     /restaurant mismatch/
   );
 });

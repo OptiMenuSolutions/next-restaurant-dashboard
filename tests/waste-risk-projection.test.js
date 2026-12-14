@@ -1,3 +1,4 @@
+import { prepareWasteRiskAssessment } from '../lib/wasteRiskStorage.js';
 import { inventoryStartDate } from '../lib/inventoryPolicy.js';
 import test from 'node:test';
 import { reassessProjectedWasteRisk as reassess } from '../lib/wasteRiskReassessment.js';
@@ -562,4 +563,21 @@ test('previously frozen demand stays at zero allowance across activation', () =>
   }));
   assert.equal(risk(replay, 20).remaining_allowance, 16);
   assert.deepEqual(replay.frozen.demands, original.frozen.demands);
+});
+
+
+test('waste risk uses the stored policy even if the input supplies a different one', async () => {
+  const db = { async rpc(name, args) {
+    if (name === 'restaurant_inventory_policy') {
+      assert.deepEqual(args, { p_restaurant_id: REST });
+      return { data: { restaurant_id: REST, effective_date: MON,
+        allowance_bps: 300, allowance_changes: [] } };
+    }
+    assert.equal(name, 'waste_projection_read');
+    return { data: { version: 1, frozen: { cases: [], demands: [] },
+      globalVersion: { id: id(90), restaurant_id: null, model_major: 4,
+        effective_at: '2020-01-01T00:00:00Z', settings: { ...PROJECTION_DEFAULTS } } } };
+  } };
+  const plan = await prepareWasteRiskAssessment(db, input({ inventoryActivation: null }), id(80));
+  close(risk(plan.outcome, 20).risk_qty, 5.28);
 });

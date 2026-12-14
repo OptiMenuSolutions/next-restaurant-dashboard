@@ -17,6 +17,7 @@ const INGREDIENT = {
 };
 
 function inventoryDatabase({
+  activation = null,
   invoiceDate = '2026-11-10',
   deliveryDate = '2026-11-02',
   failTable = null,
@@ -304,7 +305,11 @@ function inventoryDatabase({
       return query;
     },
 
-    async rpc() {
+    async rpc(name, args) {
+      if (name === 'restaurant_inventory_policy') {
+        assert.deepEqual(args, { p_restaurant_id: RID });
+        return { data: activation, error: null };
+      }
       throw new Error(
         'Unexpected database write or POS RPC.'
       );
@@ -799,4 +804,16 @@ test('both inventory builds exclude saved estimates until reviewed and still use
     assert.equal(result.rows.find(row => row.invoice_item_id === line.id).remaining_qty, 20);
     assert.deepEqual(result.conversionIssues, []);
   }
+});
+
+
+test('regular and as-of inventory load the same restaurant policy', async () => {
+  const db = inventoryDatabase({ activation: {
+    restaurant_id: RID, effective_date: '2026-11-03', allowance_bps: 300, allowance_changes: [],
+  } });
+  const regular = await calculateInventory(db, RID, '2026-11-05');
+  const asOf = await calculateInventoryAsOf(db, RID, BOUNDARY, EASTERN);
+  for (const result of [regular, asOf]) assert.equal(result.rows[0].remaining_qty, 74.25);
+  db.rpc = async () => ({ data: null, error: { message: 'Policy unavailable' } });
+  await assert.rejects(calculateInventory(db, RID, '2026-11-05'), /Policy unavailable/);
 });
