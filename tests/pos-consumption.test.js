@@ -230,3 +230,18 @@ test('as-of inputs wait for usage to be applied to the latest sales revision', a
     ['prepared']
   );
 });
+
+test('only prepared Shift4 servings move to the previous service date', async () => {
+  const day = '2026-11-16';
+  const result = await inventoryPosInputs(inputDb(), 'tenant', day, [
+    { sale_date: day, pos_system: 'shift4', upload_session_id: 'manual' },
+    { sale_date: day, pos_system: 'shift4' },
+  ], [], null, {
+    throughDate: day,
+    activation: { effective_date: day, allowance_changes: [],
+      time_zone: 'America/New_York', cutoff_minutes: 240 },
+  });
+  assert.equal(result.posSales.length, 2);
+  assert.equal(result.posSales.find(r => r.id === 'prepared').sale_date, '2026-11-15');
+  assert.equal(result.posSales.find(r => r.upload_session_id).sale_date, day);
+});

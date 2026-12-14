@@ -817,3 +817,41 @@ test('regular and as-of inventory load the same restaurant policy', async () => 
   db.rpc = async () => ({ data: null, error: { message: 'Policy unavailable' } });
   await assert.rejects(calculateInventory(db, RID, '2026-11-05'), /Policy unavailable/);
 });
+
+test('Shift4 splits a single opening hour at the exact service cutoff', async () => {
+  const activation = {
+    restaurant_id: RID, effective_date: '2026-11-04', allowance_bps: 300,
+    time_zone: EASTERN, cutoff_minutes: 240, allowance_changes: [{
+      restaurant_id: RID, effective_date: '2026-11-05', allowance_bps: 500,
+      time_zone: EASTERN, cutoff_minutes: 240,
+    }],
+  };
+  const late = boundaryTicket('b', '09:00:00', 5);
+  late.opened_at = late.raw.openedAt = '2026-11-05T08:10:00Z';
+  const options = {
+    activation, posSales: [boundarySale('both', 3, 15)],
+    posTickets: [boundaryTicket('a', '08:59:59', 10), late],
+  };
+  const db = inventoryDatabase(options);
+  const prior = await calculateInventory(db, RID, '2026-11-04');
+  const asOf = await calculateInventoryAsOf(db, RID, BOUNDARY, EASTERN);
+  const current = await calculateInventory(db, RID, '2026-11-05');
+  assert.equal(prior.rows[0].remaining_qty, 89.7);
+  assert.equal(asOf.rows[0].remaining_qty, 89.7);
+  assert.equal(current.rows[0].remaining_qty, 84.45);
+  const missing = inventoryDatabase({ ...options, posTickets: [late] });
+  await assert.rejects(calculateInventory(missing, RID, '2026-11-05'), /coverage mismatch/);
+});
+
+test('the repeated 1:30 cutoff uses its second occurrence', async () => {
+  const activation = { restaurant_id: RID, effective_date: '2026-11-01',
+    time_zone: EASTERN, cutoff_minutes: 90, allowance_bps: 300, allowance_changes: [] };
+  const posTickets = ['05:45:00', '06:30:00'].map(time => ({
+    ...boundaryTicket(time, time, 1), business_date: '2026-11-01',
+    closed_at: `2026-11-01T${time}Z`,
+  }));
+  const posSales = [{ ...boundarySale('both', 1, 2), sale_date: '2026-11-01' }];
+  const db = inventoryDatabase({ activation, posSales, posTickets, deliveryDate: '2026-10-31' });
+  const { rows } = await calculateInventory(db, RID, '2026-11-01');
+  assert.ok(Math.abs(rows[0].remaining_qty - 97.97) < 1e-9);
+});
