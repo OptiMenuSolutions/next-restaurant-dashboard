@@ -1,3 +1,5 @@
+import { batchOrder, inventoryExpiry } from '../lib/inventoryPolicy.js';
+import { calculateInventory } from '../lib/currentInventory.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -668,4 +670,60 @@ test('confirmation replay cannot guess an unconfigured time zone', () => {
     }),
     { code: 'RESTAURANT_TIMEZONE_REQUIRED' }
   );
+});
+
+
+test('sales and count replay switch batch order on the same day', () => {
+  const old = delivery('old', '2026-11-01', 1);
+  old.unit = 'can';
+  old.ingredients.ingredient_unit_conversions = [{
+    id: 'can-size', ingredient_id: INGREDIENT_ID, from_unit: 'can',
+    to_unit: 'oz', factor: 10, basis: 'package_label', evidence: '10 oz',
+  }];
+  const invoiceItems = [old, delivery('fresh', '2026-11-02', 10)];
+  const invoices = invoiceItems.map(item => item.invoices);
+  const posSales = [sale('a', '2026-11-02', 3), sale('b', '2026-11-03', 4)];
+  const menuItems = [{
+    id: 'dish-1', name: 'Chicken Sandwich',
+    menu_item_components: [{ component_ingredients: [
+      { quantity: 1, unit: 'oz', ingredients: old.ingredients },
+    ] }],
+  }];
+  const effectiveDate = '2026-11-03';
+  const args = [invoiceItems, invoices, posSales, menuItems, new Date('2026-11-03T12:00:00')];
+  const legacy = computeWasteRisk(...args);
+  assert.equal(remaining(legacy, 'old'), 3);
+  const base = computeWasteRisk(...args, {}, new Set(), {}, new Map(), effectiveDate);
+  const replay = applyInventoryCounts(base, {
+    invoiceItems, invoices, posSales, menuItems, effectiveDate,
+    freezeSettings: {}, keptItemIds: new Set(), learnedShelfLives: {},
+    timeZone: 'America/New_York',
+  }, [physicalCount('check', '2026-11-02', 17)], '2026-11-03');
+  for (const rows of [base, replay]) {
+    assert.equal(remaining(rows, 'old'), 7);
+    assert.equal(remaining(rows, 'fresh'), 6);
+  }
+});
+
+test('inventory rejects another restaurant activation before reading sales', async () => {
+  await assert.rejects(
+    calculateInventory(null, 'r1', '2026-11-03', null, null, {
+      restaurant_id: 'r2', effective_date: '2026-11-03',
+    }),
+    /restaurant mismatch/
+  );
+});
+
+test('new deliveries enter the order and undated stock stays last', () => {
+  const batches = [
+    { id: 'count', deliveryDate: null, shelfLife: null },
+    { id: 'old', deliveryDate: '2026-11-01', shelfLife: 5 },
+    { id: 'tie', deliveryDate: '2026-11-02', shelfLife: 4 },
+  ];
+  const orderOn = batchOrder(batches, '2026-11-03', inventoryExpiry);
+  const ids = day => orderOn(day).map(b => b.id);
+  assert.deepEqual(ids('2026-11-03'), ['old', 'tie', 'count']);
+  batches.push({ id: 'new', deliveryDate: '2026-11-04', shelfLife: 1 });
+  assert.deepEqual(ids('2026-11-04'), ['new', 'old', 'tie', 'count']);
+  assert.deepEqual(batches.map(b => b.id), ['count', 'old', 'tie', 'new']);
 });

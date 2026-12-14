@@ -1,3 +1,4 @@
+import { inventoryStartDate } from '../lib/inventoryPolicy.js';
 import test from 'node:test';
 import { reassessProjectedWasteRisk as reassess } from '../lib/wasteRiskReassessment.js';
 import { PROJECTION_DEFAULTS, resolveProjectionSettings } from '../lib/projections/settings.js';
@@ -502,4 +503,28 @@ test('an excluded inventory line removes that ingredient from risk even with sto
   const noStock = assess(input({ batches: [], conversionIssues: [issue] }));
   assert.equal(noStock.needs_review[0].issue_key, issue.key);
   assert.equal(noStock.needs_review[0].reason, issue.reason);
+});
+
+
+test('activation follows the local business day and belongs to one restaurant', () => {
+  const at = '2026-11-03T10:00:00Z';
+  assert.equal(inventoryStartDate(at, 'America/New_York', 240), '2026-11-04');
+  assert.equal(inventoryStartDate(at, 'America/Los_Angeles', 240), '2026-11-03');
+  assert.throws(() => assess(input({
+    inventoryActivation: { restaurant_id: id(99), effective_date: MON },
+  })), /restaurant mismatch/);
+});
+
+test('a forecast crossing activation switches order only for later days', () => {
+  const batches = [
+    batch(20, 30, '2026-11-26'),
+    batch(21, 20, '2026-11-25', { received_date: '2026-11-21' }),
+  ];
+  const before = assess(input({ batches }));
+  const mixed = assess(input({
+    batches, inventoryActivation: { restaurant_id: REST, effective_date: '2026-11-24' },
+  }));
+  assert.equal(risk(before, 20).remaining_allowance, 24);
+  assert.equal(risk(mixed, 20).remaining_allowance, 8);
+  assert.equal(risk(mixed, 21).remaining_allowance, 16);
 });
