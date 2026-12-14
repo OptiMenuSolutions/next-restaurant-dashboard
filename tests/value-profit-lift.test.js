@@ -44,3 +44,32 @@ test('missing costs and exhausted weights keep the night pending', () => {
   assert.equal(score([['a', 1, 1, true, 5, 1], ['b', 0, 4, false, 4, 1]]).reason,
     'displacement_weights_unavailable');
 });
+
+test('zero POS sales use the dated catalog price, then the dated menu price', () => {
+  const forecast = { status: 'ready', courses: [{ course: 'entree', dishes: [
+    { dish_id: 'pick', share: 0.5 }, { dish_id: 'other', share: 0.5 },
+  ] }] };
+  const pick = { sold: 0, picked: true, price: 99, recipe_cost: 4,
+    catalog_price: 20, menu_price: 12 };
+  const facts = new Map([
+    ['pick', pick], ['other', { sold: 4, picked: false, price: 10, recipe_cost: 4 }],
+  ]);
+  const run = () => calculateNightProfitLift(forecast, facts);
+  assert.equal(run().dishes[0].without, 2);
+  assert.equal(run().profit_lift, -20);
+  pick.catalog_price = 0;
+  assert.equal(run().profit_lift, 20);
+  pick.catalog_price = null;
+  assert.equal(run().profit_lift, -4);
+  pick.menu_price = null;
+  assert.deepEqual(run(), { status: 'pending', reason: 'margin_unavailable', dish_id: 'pick' });
+
+  pick.sold = 1;
+  pick.price = null;
+  pick.menu_price = 12;
+  assert.equal(run().status, 'pending');
+  pick.sale_source = 'csv';
+  assert.equal(run().dishes[0].margin, 8);
+  pick.price = 0;
+  assert.equal(run().dishes[0].margin, -4);
+});
