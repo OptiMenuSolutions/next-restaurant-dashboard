@@ -22,6 +22,11 @@ import { useGuardedAccount } from "../../lib/useAccount";
 import { loadRestaurantTimezone, restaurantLocalDate } from "../../lib/restaurantTime";
 import { dashboardClock, dashboardMonth, trailingDashboardWeek } from "../../lib/dashboardCalendar";
 import { eligibleAnalyticsSales } from "../../lib/analyticsReporting";
+import RdDashboard from "../../components/redesign/RdDashboard";
+import RdShortfallPopup from "../../components/redesign/RdShortfallPopup";
+import { toRdTickets, toRunningOut, toRecentUpdates } from "../../lib/rdDashboardAdapters";
+import { useClientNotifications } from "../../components/client/NotificationBell";
+import { shiftProjectionDate } from "../../lib/projections/businessTime";
 
 const EMPTY_DASH = { ingredients: [], menuItems: [], wasteRisk: [], stats: null };
 import { dashboardDishFinancials, dashboardMarginStats, loadDashboardMenuItems } from "../../lib/dashboardFinancials";
@@ -844,6 +849,24 @@ export default function DashboardPage() {
     };
   }, [s, hitRate, weekExtraSold, wasteResolution, restaurantCreatedAt, targetFoodCost, now]);
 
+  /* ── the redesigned dashboard. The tour still walks the old screens
+     until it is rebuilt for the new ones. ── */
+  const showRedesign = !tourActive && !tour.active;
+  const { items: updateItems } = useClientNotifications(showRedesign ? 5 : 0);
+  const { data: extras, mutate: reloadExtras } = useSWR(
+    showRedesign && restaurantId && today ? ["dashboard-extras", restaurantId, today] : null,
+    async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const from = shiftProjectionDate(today, -139);
+      const res = await fetch(`/api/client/dashboard-extras?today=${today}&from=${from}`, {
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      if (!res.ok) throw new Error(`extras ${res.status}`);
+      return { ...(await res.json()), from };
+    },
+    { dedupingInterval: 300000, revalidateOnFocus: false }
+  );
+
   const firstName = (userName || "").split(" ")[0] || "there";
   const initials = (userName || "")
     .split(" ").filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "•";
@@ -860,6 +883,32 @@ export default function DashboardPage() {
         />
       </Head>
 
+      {showRedesign ? (
+        <>
+          <RdDashboard
+            account={account}
+            loading={loading}
+            error={error}
+            onRetry={() => { reloadClock(); reloadDash(); reloadRecs(); reloadExtras(); }}
+            dateLabel={clock?.dateLabel || ""}
+            greeting={clock?.greeting || "Welcome"}
+            today={today}
+            tz={timeZone}
+            tickets={toRdTickets({ recs: recommendations, wasteRisk: data.wasteRisk, menuItems: data.menuItems, wasteAssessment, forecast: extras?.forecast || {}, today })}
+            ticketsStatus={recsStatus}
+            onRetryTickets={() => reloadRecs()}
+            optiScore={{ value: optiScoreDetail.value, label: optiScoreDetail.label, buckets: optiScoreDetail.buckets || [] }}
+            taps={extras ? extras.taps : []}
+            updates={toRecentUpdates(updateItems)}
+            runningOut={toRunningOut({ projectedWaste, wasteRisk: data.wasteRisk })}
+            value={extras ? (extras.value ? { ...extras.value, from: extras.from } : null) : { active: false, loading: true, nights: [] }}
+            onSearch={() => setSearchOpen(true)}
+          />
+          {shownConfirmations.length === 0 && (
+            <RdShortfallPopup shortfalls={extras?.shortfalls || []} greetingName={`${clock?.greeting || "Hello"}, ${firstName}`} today={today} onAnswered={() => reloadExtras()} />
+          )}
+        </>
+      ) : (
       <PassDashboard
         loading={loading}
         error={error || (weekError ? "Failed to fetch calendar data: " + weekError.message : "") || null}
@@ -899,6 +948,7 @@ export default function DashboardPage() {
           router.push("/client/login");
         }}
       />
+      )}
 
       {shownConfirmations.length > 0 && (
         <WasteConfirmationModal
