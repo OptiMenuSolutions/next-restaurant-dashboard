@@ -7,6 +7,7 @@
 //   forecast   tonight's forecast plates per menu item, for the tickets
 // GET ?today=YYYY-MM-DD&from=YYYY-MM-DD (the restaurant's own dates).
 import { createClient } from '@supabase/supabase-js';
+import { menuItemForecasts } from '../../../lib/dashboardForecast';
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -133,21 +134,25 @@ async function readTaps(restaurantId, today, tz) {
 }
 
 async function readForecast(restaurantId, today) {
-  const runs = must(await db.from('projection_forecast_runs').select('id,run_date,issued_at')
-    .eq('restaurant_id', restaurantId).lte('run_date', today)
-    .order('run_date', { ascending: false }).order('issued_at', { ascending: false }).limit(5), 'forecast runs');
-  for (const run of runs) {
-    const dishes = must(await db.from('projection_forecast_dishes').select('dish_id,expected')
-      .eq('run_id', run.id).eq('target_date', today), 'forecast dishes');
-    if (!dishes.length) continue;
-    const map = must(await db.from('projection_dishes').select('id,menu_item_id')
-      .in('id', dishes.map((d) => d.dish_id)), 'dishes');
-    const menuOf = new Map(map.map((d) => [d.id, d.menu_item_id]));
-    const out = {};
-    for (const d of dishes) if (menuOf.get(d.dish_id)) out[menuOf.get(d.dish_id)] = Number(d.expected);
-    return out;
-  }
-  return {};
+  const runs = must(await db.from('projection_forecast_runs')
+    .select('id,projection_forecast_nights!inner(target_date,availability)')
+    .eq('restaurant_id', restaurantId)
+    .eq('projection_forecast_nights.target_date', today)
+    .lte('run_date', today)
+    .order('run_date', { ascending: false })
+    .order('issued_at', { ascending: false })
+    .limit(1), 'forecast run');
+
+  const run = runs[0];
+  if (run?.projection_forecast_nights?.[0]?.availability !== 'available') return {};
+
+  const rows = must(await db.from('projection_forecast_dishes')
+    .select('expected,status:trace->>status,baseline_method:trace->>baseline_method,projection_dishes!inner(menu_item_id)')
+    .eq('restaurant_id', restaurantId)
+    .eq('run_id', run.id)
+    .eq('target_date', today), 'forecast dishes');
+
+  return menuItemForecasts(rows);
 }
 
 export default async function handler(req, res) {

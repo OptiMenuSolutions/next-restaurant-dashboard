@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCalendar, calendarWindow, defaultNight, nightTicket, newlySettled, signedMoney, GREY } from '../lib/valueDashboard.js';
 import { toRdTickets, toRunningOut, toRecentUpdates, convert, scoreBar, pickShortfall } from '../lib/rdDashboardAdapters.js';
+import { menuItemForecasts } from '../lib/dashboardForecast.js';
 
 test('the calendar shows five Monday-to-Sunday weeks ending with this week', () => {
   // Thursday, Dec 3, 2026 sits in the week ending Sunday, Dec 6.
@@ -109,6 +110,36 @@ test('the extra plates never more than double a usual night', () => {
   const [t] = toRdTickets({ recs: [{ title: 'Pan-seared salmon' }], wasteRisk, menuItems, forecast: { m1: 4 }, today: '2026-12-03' });
   assert.equal(t.extra, 4);
   assert.equal(t.risk.sub, 'Use by Friday');
+});
+
+test('dashboard picks distinguish a missing baseline from a zero forecast', () => {
+  const dish = { projection_dishes: { menu_item_id: 'm1' }, status: 'ok', baseline_method: 'CLEAN ONLY' };
+  for (const override of [
+    { expected: null }, { expected: '' }, { expected: -1 },
+    { expected: 0, status: 'inactive' }, { expected: 0, status: 'closed' },
+    { expected: 5, status: 'needs_baseline' },
+    { expected: 5, baseline_method: 'OWNER PRIOR' },
+    { expected: 5, baseline_method: 'CLEAN PRIOR' },
+  ]) {
+    assert.deepEqual(menuItemForecasts([{ ...dish, ...override }]), {});
+  }
+
+  const input = {
+    recs: [{ title: 'Pan-seared salmon', talkingPoint: 'Finished with butter.' }],
+    menuItems, wasteRisk: [], today: '2026-12-03',
+  };
+  const [missing] = toRdTickets(input);
+  assert.equal(missing.plates, null);
+  assert.equal(missing.extra, null);
+  assert.equal(missing.supportingText, 'Finished with butter.');
+  assert.equal(missing.recipe[0].name, 'Salmon fillet');
+
+  for (const [expected, label] of [[0, 0], ['0.2', '<1'], [9, 9]]) {
+    const forecast = menuItemForecasts([{ ...dish, expected }]);
+    const [ticket] = toRdTickets({ ...input, forecast });
+    assert.equal(ticket.forecastLabel, label);
+    assert.equal(ticket.plates, Math.round(Number(expected)));
+  }
 });
 
 test('units convert within weight and within volume only', () => {

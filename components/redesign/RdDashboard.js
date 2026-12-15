@@ -56,6 +56,8 @@ const ZIGZAG = (() => {
 
 function Ticket({ t, flipped, onFlip }) {
   const { phone, S } = useS();
+  const displayPlates = t.extra ? t.plates : t.forecastLabel;
+  const plateUnit = displayPlates === 1 || displayPlates === "<1" ? "plate" : "plates";
   const foot = (label) => (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: S(8), paddingTop: S(10), borderTop: "1px solid " + C.lineSoft, flex: "none" }}>
       <span style={{ fontSize: S(14), color: C.body, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -80,18 +82,29 @@ function Ticket({ t, flipped, onFlip }) {
                 {t.plates != null ? (
                   <>
                     <div style={{ display: "flex", alignItems: "baseline", gap: S(8) }}>
-                      <span style={{ fontSize: S(42), fontWeight: 800, letterSpacing: "-0.04em", lineHeight: 1, color: t.color }}>{t.plates}</span>
-                      <span style={{ fontSize: S(14.5), fontWeight: 700, color: C.body }}>{t.extra ? "plates to sell tonight" : `plates on a usual ${t.weekday || "night"}`}</span>
+                      <span style={{ fontSize: S(42), fontWeight: 800, letterSpacing: "-0.04em", lineHeight: 1, color: t.color }}>{displayPlates}</span>
+                      <span style={{ fontSize: S(14.5), fontWeight: 700, color: C.body }}>{plateUnit} {t.extra ? "to sell tonight" : "expected tonight"}</span>
                     </div>
                     {t.extra ? (
                       <div style={{ display: "flex", alignItems: "center", gap: S(8), marginTop: S(7), flexWrap: "wrap" }}>
-                        <span style={{ fontSize: S(12.5), fontWeight: 800, color: t.color, background: t.pill, border: "1px solid " + t.line, borderRadius: 999, padding: `${S(2)} ${S(10)}`, whiteSpace: "nowrap" }}>+{t.extra} over usual</span>
-                        <span style={{ fontSize: S(12.5), color: C.muted }}>a usual {t.weekday} sells {t.usual}</span>
+                        <span style={{ fontSize: S(12.5), fontWeight: 800, color: t.color, background: t.pill, border: "1px solid " + t.line, borderRadius: 999, padding: `${S(2)} ${S(10)}`, whiteSpace: "nowrap" }}>+{t.extra} over forecast</span>
+                        <span style={{ fontSize: S(12.5), color: C.muted }}>Tonight’s forecast · {t.forecastLabel}</span>
                       </div>
                     ) : null}
                   </>
                 ) : (
-                  <p style={{ fontSize: S(14), color: C.muted }}>No forecast for this dish tonight yet.</p>
+                  <>
+                    {!t.risk && t.recipe.length > 0 && (
+                      <p style={{ fontSize: S(14), fontWeight: 700, color: C.body }}>
+                        In the recipe · {t.recipe[0].name}{t.recipe[0].qty && ` · ${t.recipe[0].qty}`}
+                      </p>
+                    )}
+                    {t.supportingText && (
+                      <p style={{ fontSize: S(14), color: C.body, lineHeight: 1.45, marginTop: S(4) }}>
+                        {t.supportingText}
+                      </p>
+                    )}
+                  </>
                 )}
                 {t.risk && (
                   <>
