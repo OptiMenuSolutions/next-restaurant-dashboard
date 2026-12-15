@@ -22,6 +22,7 @@ import { useGuardedAccount } from "../../lib/useAccount";
 import { loadRestaurantTimezone, restaurantLocalDate } from "../../lib/restaurantTime";
 import { dashboardClock, dashboardMonth, trailingDashboardWeek } from "../../lib/dashboardCalendar";
 import { eligibleAnalyticsSales } from "../../lib/analyticsReporting";
+import { useRedesign } from "../../lib/redesign";
 import RdDashboard from "../../components/redesign/RdDashboard";
 import RdShortfallPopup from "../../components/redesign/RdShortfallPopup";
 import { toRdTickets, toRunningOut, toRecentUpdates } from "../../lib/rdDashboardAdapters";
@@ -851,7 +852,8 @@ export default function DashboardPage() {
 
   /* ── the redesigned dashboard. The tour still walks the old screens
      until it is rebuilt for the new ones. ── */
-  const showRedesign = !tourActive && !tour.active;
+  const redesign = useRedesign();
+  const showRedesign = redesign === true && !tourActive && !tour.active;
   const { items: updateItems } = useClientNotifications(showRedesign ? 5 : 0);
   const { data: extras, mutate: reloadExtras } = useSWR(
     showRedesign && restaurantId && today ? ["dashboard-extras", restaurantId, today] : null,
@@ -883,7 +885,7 @@ export default function DashboardPage() {
         />
       </Head>
 
-      {showRedesign ? (
+      {redesign === null ? null : showRedesign ? (
         <>
           <RdDashboard
             account={account}
