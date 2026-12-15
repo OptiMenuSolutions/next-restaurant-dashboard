@@ -153,3 +153,25 @@ test('a pick night the projection had closed is skipped and does not hold earlie
   assert.deepEqual(preview.nights.map(n => [n.night, n.outcome.status]),
     [['2026-12-08', 'settled'], ['2026-12-09', 'closed']]);
 });
+
+test('a night ahead the projection has closed uses nothing instead of holding the walk', async () => {
+  // Thu Dec 10 morning: Wed Dec 9 is the last night that happened, and the projection has
+  // Thu Dec 10 closed. The beef lot is good through Thu, so the walk for Tue Dec 8 crosses it.
+  const morning = new Date('2026-12-10T15:00:00Z');
+  const tables = restaurantTables();
+  tables.projection_forecast_runs.push({ id: 'run-dec10', restaurant_id: R, run_date: '2026-12-10', issued_at: '2026-12-10T11:00:00Z' });
+  tables.projection_forecast_nights.push({ restaurant_id: R, run_id: 'run-dec10', target_date: '2026-12-10' });
+  const closedAhead = {
+    ...rpcs,
+    value_course_input: args => (args.p_run === 'run-dec10'
+      ? { night: { restaurant_id: R, run_id: args.p_run, target_date: args.p_date, availability: 'closed' }, dishes: [] }
+      : rpcs.value_course_input(args)),
+  };
+  const db = fakeSupabase(tables, closedAhead);
+  const result = await scoreValueNights(db, R, { now: morning });
+  assert.deepEqual(result.written, [{ night: '2026-12-08', status: 'open' }]);
+  // Salmon is settled as before (+12.36). Beef with nothing used on Thu: without picks
+  // 234.08 - 65.92 - 57.68 = 110.48 out, as it happened 234.08 - 49.44 - 57.68 = 126.96 out.
+  // (110.48 - 126.96) x 0.50 = -8.24. Night +4.12, still open until Thursday has happened.
+  assert.ok(close(db.tables.value_nights[0].waste_recovered, 4.12), String(db.tables.value_nights[0].waste_recovered));
+});
