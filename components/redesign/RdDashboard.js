@@ -589,9 +589,15 @@ function RunningOut({ out }) {
       ) : (
         <div style={{ minHeight: 0, overflowY: "auto" }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: S(8), marginBottom: S(4), flex: "none" }}><span style={{ fontSize: S(22), fontWeight: 800, letterSpacing: "-0.03em" }}>{out.totalText}</span><span style={{ fontSize: S(13), color: C.body }}>at risk in the next 3 days</span></div>
-          <div style={{ display: "flex", gap: 3, height: phone ? 26 : S(20), borderRadius: S(7), overflow: "hidden", margin: `${S(2)} 0 ${S(6)}`, flex: "none" }}>
-            {out.rows.map((r, i) => <div key={i} style={{ flex: Math.max(1, Math.round(r.value)), background: r.bar, display: "flex", alignItems: "center", justifyContent: "center", fontSize: S(11), fontWeight: 800, color: "#fff", minWidth: 14, overflow: "hidden" }}>{r.value / Math.max(1, out.total) > 0.12 ? r.money : ""}</div>)}
-          </div>
+          {!out.partial && out.total > 0 && (
+            <div style={{ display: "flex", gap: 3, height: phone ? 26 : S(20), borderRadius: S(7), overflow: "hidden", margin: `${S(2)} 0 ${S(6)}`, flex: "none" }}>
+              {out.rows.filter(r => r.value > 0).map(r => (
+                <div key={r.name} style={{ flex: r.value, background: r.bar, display: "flex", alignItems: "center", justifyContent: "center", fontSize: S(11), fontWeight: 800, color: "#fff", overflow: "hidden" }}>
+                  {r.value / out.total > 0.12 ? r.money : ""}
+                </div>
+              ))}
+            </div>
+          )}
           <Scroll>
             {out.rows.map((r, i) => (
               <div key={i} style={{ display: "flex", alignItems: "center", gap: S(9), padding: `${S(4)} 0`, borderTop: i ? "1px solid #e1e7e8" : 0 }}>
