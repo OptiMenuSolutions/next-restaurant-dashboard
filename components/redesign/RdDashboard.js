@@ -13,7 +13,7 @@ import { C, MONO, card, u, RdShell, RdHeader, RdPhoneHeader, RdError, serversVie
 import { buildCalendar, defaultNight, nightTicket, newlySettled, GREEN } from "../../lib/valueDashboard";
 import { scoreBar, tapTime } from "../../lib/rdDashboardAdapters";
 
-const AMBER = "#9a6b12", AMBER_BG = "#fbf3e2", GREEN_BG = "#eaf3ec";
+const AMBER = "var(--rd-amber-ink, #9a6b12)", AMBER_BG = "var(--rd-soft-amber, #fbf3e2)", GREEN_BG = "var(--rd-soft-green, #eaf3ec)";
 
 export function useIsPhone() {
   const [phone, setPhone] = useState(false);
@@ -35,7 +35,7 @@ const useS = () => useContext(Ctx);
 function Card({ tint, style, children }) {
   const { phone, S } = useS();
   return (
-    <section style={{ ...card, borderRadius: phone ? 16 : S(16), background: tint ? "#f5f7f7" : "#fff", display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden", ...style, ...(phone ? {} : { paddingInline: "var(--card-x)", paddingBlock: "var(--card-y)" }) }}>
+    <section style={{ ...card, borderRadius: phone ? 16 : S(16), background: tint ? "var(--rd-tinted, #f5f7f7)" : "var(--rd-surface, #fff)", display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden", ...style, ...(phone ? {} : { paddingInline: "var(--card-x)", paddingBlock: "var(--card-y)" }) }}>
       {children}
     </section>
   );
@@ -73,7 +73,7 @@ function Ticket({ t, flipped, onFlip }) {
     <div style={{ position: "relative", paddingTop: S(10), display: "flex", flexDirection: "column", minHeight: 0, scrollSnapAlign: phone ? "center" : undefined }}>
       <span aria-hidden="true" style={{ position: "absolute", top: -2, left: "50%", marginLeft: -24, width: 48, height: S(16), borderRadius: 5, background: "#dfe5e6", zIndex: 2 }} />
       <div style={{ flex: 1, minHeight: 0, display: "flex", filter: "drop-shadow(0 0 0.6px rgba(17,24,25,0.35)) drop-shadow(0 10px 14px rgba(17,24,25,0.09))" }}>
-        <article style={{ background: "#fff", borderTop: "4px solid " + t.line, borderRadius: "16px 16px 0 0", flex: 1, minHeight: phone ? 300 : 0, padding: "var(--ticket-pad)", display: "flex", flexDirection: "column", clipPath: ZIGZAG, overflow: "hidden" }}>
+        <article style={{ background: "var(--rd-surface, #fff)", borderTop: "4px solid " + t.line, borderRadius: "16px 16px 0 0", flex: 1, minHeight: phone ? 300 : 0, padding: "var(--ticket-pad)", display: "flex", flexDirection: "column", clipPath: ZIGZAG, overflow: "hidden" }}>
           <span style={{ fontFamily: MONO, fontSize: S(11.5), fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: t.color }}>{t.label}</span>
           <h3 style={{ fontSize: S(21), fontWeight: 800, letterSpacing: "-0.025em", marginTop: S(5), lineHeight: 1.2, overflowWrap: "anywhere", flexShrink: 0 }}>{t.title}</h3>
           {!flipped ? (
@@ -189,7 +189,7 @@ function OptiScore({ optiScore }) {
     <Card tint={!phone} style={{ padding: phone ? "13px 14px" : `${S(10)} ${S(20)} ${S(12)}`, flex: "none" }}>
       <div style={{ display: "flex", alignItems: phone ? "center" : "flex-start", justifyContent: "space-between", gap: S(10) }}>
         <h2 style={{ fontSize: phone ? 13.5 : S(15), fontWeight: 800 }}>OptiScore</h2>
-        {optiScore?.label && <span style={{ fontSize: phone ? 11 : S(12), fontWeight: 700, color: C.accentDeep, background: "#e8f7f9", borderRadius: 999, padding: phone ? "2px 8px" : `${S(3)} ${S(10)}`, whiteSpace: "nowrap" }}>{optiScore.label}</span>}
+        {optiScore?.label && <span style={{ fontSize: phone ? 11 : S(12), fontWeight: 700, color: C.accentDeep, background: "var(--rd-tint, #e8f7f9)", borderRadius: 999, padding: phone ? "2px 8px" : `${S(3)} ${S(10)}`, whiteSpace: "nowrap" }}>{optiScore.label}</span>}
       </div>
       <div style={{ display: "flex", alignItems: "baseline", gap: S(5), marginTop: phone ? 6 : S(2) }}>
         <span style={{ fontSize: phone ? 28 : S(30), fontWeight: 800, letterSpacing: "-0.04em", lineHeight: 1 }}>{value ?? "—"}</span>
@@ -205,7 +205,7 @@ function OptiScore({ optiScore }) {
 function TagTaps({ taps, tz }) {
   const { phone, S } = useS();
   const total = (taps || []).reduce((s, t) => s + t.today, 0);
-  const today = <span style={{ display: "inline-flex", alignItems: "center", gap: S(6), fontSize: phone ? 11 : S(12.5), fontWeight: 700, color: "#2f8793", whiteSpace: "nowrap" }}><i style={{ width: 7, height: 7, borderRadius: "50%", background: C.accent }} />{!phone && taps && taps.length ? `${total} today` : "Today"}</span>;
+  const today = <span style={{ display: "inline-flex", alignItems: "center", gap: S(6), fontSize: phone ? 11 : S(12.5), fontWeight: 700, color: "var(--rd-accent-deep, #2f8793)", whiteSpace: "nowrap" }}><i style={{ width: 7, height: 7, borderRadius: "50%", background: C.accent }} />{!phone && taps && taps.length ? `${total} today` : "Today"}</span>;
   if (phone) {
     return (
       <Card style={{ padding: "13px 14px" }}>
@@ -264,7 +264,7 @@ function RecentUpdates({ updates }) {
       </div>
       {!list.length && <p style={{ fontSize: S(13.5), color: C.muted, lineHeight: 1.5 }}>{updates?.error ? "Couldn’t load recent updates." : "Nothing new. Price changes, invoices to review and dishes below target show up here."}</p>}
       {cur && (
-        <Link href={cur.href} style={{ background: "#fff", border: "1px solid #e1e7e8", borderRadius: S(12), padding: `${S(12)} ${S(14)}`, display: "flex", flexDirection: "column", color: C.text, flex: "none", maxHeight: phone ? undefined : "48%", overflowY: "auto" }}>
+        <Link href={cur.href} style={{ background: "var(--rd-surface, #fff)", border: "1px solid var(--rd-line, #e1e7e8)", borderRadius: S(12), padding: `${S(12)} ${S(14)}`, display: "flex", flexDirection: "column", color: C.text, flex: "none", maxHeight: phone ? undefined : "48%", overflowY: "auto" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: S(8) }}>
             <span style={{ fontSize: S(11.5), fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: cur.color }}>{cur.label}</span>
             <span style={{ fontSize: S(11.5), color: C.faint }}>{cur.ago}</span>
@@ -333,7 +333,7 @@ const DOWS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 function CalendarGrid({ v, freshDates, rowH }) {
   const { S } = useS();
   return (
-    <div style={{ flex: rowH ? "none" : 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+    <div className={layout.calendar} style={{ flex: rowH ? "none" : 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", flex: "none" }}>
         {DOWS.map((d, i) => <span key={d} style={{ fontSize: S(12), fontWeight: 700, color: C.faint, textAlign: "center", padding: `${S(2)} 0 ${S(4)}`, background: i >= 5 ? "#f8faf9" : "transparent", borderRadius: "8px 8px 0 0" }}>{d}</span>)}
       </div>
@@ -379,7 +379,7 @@ function Breakdown({ title, total, color, dotted, rows }) {
 
 function Chip({ est, text }) {
   const { S } = useS();
-  return <span style={{ fontSize: S(11), fontWeight: 800, borderRadius: 999, padding: `${S(2)} ${S(8)}`, background: est ? AMBER_BG : GREEN_BG, color: est ? AMBER : GREEN, whiteSpace: "nowrap" }}>{text}</span>;
+  return <span style={{ fontSize: S(11), fontWeight: 800, borderRadius: 999, padding: `${S(2)} ${S(8)}`, background: est ? AMBER_BG : GREEN_BG, color: est ? AMBER : "var(--rd-green-ink, #3f7a52)", whiteSpace: "nowrap" }}>{text}</span>;
 }
 
 function NightTicket({ t, brk, setBrk }) {
@@ -410,7 +410,7 @@ function NightTicket({ t, brk, setBrk }) {
     );
     if (!phone) return <div style={{ flex: 1, minWidth: 0, ...(key === "l" ? { borderLeft: "1px solid " + C.lineSoft, paddingLeft: S(12) } : {}) }}>{inner}</div>;
     const open = brk === key;
-    return <button type="button" onClick={() => setBrk(open ? "" : key)} aria-expanded={open} style={{ flex: 1, textAlign: "left", font: "inherit", color: "inherit", border: "1px solid " + (open ? C.tintLine : C.line), background: open ? C.tint : "#fff", borderRadius: 10, padding: "7px 9px", cursor: "pointer", marginRight: key === "w" ? 6 : 0 }}>{inner}</button>;
+    return <button type="button" onClick={() => setBrk(open ? "" : key)} aria-expanded={open} style={{ flex: 1, textAlign: "left", font: "inherit", color: "inherit", border: "1px solid " + (open ? C.tintLine : C.line), background: open ? C.tint : "var(--rd-surface, #fff)", borderRadius: 10, padding: "7px 9px", cursor: "pointer", marginRight: key === "w" ? 6 : 0 }}>{inner}</button>;
   };
   return (
     <div style={{ display: "flex", flexDirection: "column" }}>
@@ -533,18 +533,18 @@ function PicksEarnedPhone({ value }) {
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 12, background: GREEN_BG, borderRadius: 10, padding: "8px 12px" }}>
               <span style={{ width: 20, height: 20, borderRadius: "50%", background: GREEN, color: "#fff", fontSize: 11, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>✓</span>
               <span style={{ fontSize: 13, flex: 1 }}><b>{banner.day} just settled at {banner.final}.</b>{banner.was && banner.was !== banner.final && <span style={{ color: C.muted }}> It was estimated at {banner.was}.</span>}</span>
-              <button type="button" onClick={v.view} style={{ font: "inherit", fontSize: 12.5, fontWeight: 800, color: GREEN, background: "none", border: 0, cursor: "pointer", padding: 0 }}>View</button>
+              <button type="button" onClick={v.view} style={{ font: "inherit", fontSize: 12.5, fontWeight: 800, color: "var(--rd-green-ink, #3f7a52)", background: "none", border: 0, cursor: "pointer", padding: 0 }}>View</button>
               <button type="button" onClick={v.dismiss} aria-label="Dismiss" style={{ font: "inherit", fontSize: 15, color: C.faint, background: "none", border: 0, cursor: "pointer", padding: "0 2px" }}>×</button>
             </div>
           )}
           <div style={{ height: 10 }} />
           {month ? <CalendarGrid v={v} rowH={44} freshDates={freshDates} /> : (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4 }}>
+            <div className={layout.week} style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4 }}>
               {week.map((c, k) => {
                 const on = c.date === v.selected;
                 const isToday = c.kind === "today";
                 return (
-                  <button key={c.date} type="button" disabled={!c.pickable} onClick={c.pickable ? () => v.pick(c.date) : undefined} aria-pressed={on}
+                  <button key={c.date} type="button" disabled={!c.pickable} onClick={c.pickable ? () => v.pick(c.date) : undefined} aria-current={isToday ? "date" : undefined} aria-pressed={on}
                     style={{ font: "inherit", border: "1px solid " + (on ? C.accent : C.line), background: on ? "#e6f5f7" : isToday ? "#e8f7f9" : "#fff", borderRadius: 10, padding: "6px 0", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, cursor: c.pickable ? "pointer" : "default", position: "relative" }}>
                     <span style={{ fontSize: 10.5, fontWeight: 700, color: C.faint }}>{DOWS[k]}</span>
                     <span style={{ fontSize: 14, fontWeight: isToday ? 800 : c.weight || 600, color: isToday ? C.accentDeep : c.kind === "future" ? C.ghost : c.color, textDecoration: c.est ? "underline dotted 2px" : "none", textUnderlineOffset: 4 }}>{String(c.label).replace(/^[A-Z][a-z]+ /, "")}</span>

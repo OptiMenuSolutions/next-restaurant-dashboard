@@ -72,12 +72,13 @@
 
 :global(html[data-theme="dark"]) .frame {
   background-color: #171b1d;
-}
-
-:global(html[data-theme="dark"]) .frame > header,
-:global(html[data-theme="dark"]) .frame div:has(> h1),
-:global(html[data-theme="dark"]) .frame div:has(> a[target="_blank"]):has(h1),
-:global(html[data-theme="dark"]) .frame div:has(> h2):has(+ section[aria-label="Tonight’s picks"]) {
+  --rd-surface: #22292c;
+  --rd-tinted: #272f32;
+  --rd-soft-green: #233d30;
+  --rd-soft-amber: #403521;
+  --rd-green-ink: #9adfae;
+  --rd-amber-ink: #efd087;
+  --rd-ink-lift: 45%;
   --rd-text: #edf3f4;
   --rd-body: #d2dddf;
   --rd-muted: #b2c1c4;
@@ -99,4 +100,25 @@
 
 :global(html[data-theme="dark"]) .frame > header img[alt="OptiMenu"] {
   filter: brightness(0) invert(1);
+}
+
+:global(html[data-theme="dark"]) .frame :is(button[aria-label="Earlier weeks"], button[aria-label="Later weeks"]) {
+  background-color: var(--rd-panel) !important;
+  border-color: var(--rd-line) !important;
+}
+
+:global(html[data-theme="dark"]) .calendar > div:first-child > span:nth-last-child(-n+2),
+:global(html[data-theme="dark"]) .calendar button:nth-child(7n),
+:global(html[data-theme="dark"]) .calendar button:nth-child(7n-1) {
+  background-color: var(--rd-tinted) !important;
+}
+
+:global(html[data-theme="dark"]) .week button {
+  background-color: var(--rd-surface) !important;
+}
+
+:global(html[data-theme="dark"]) .frame :is(.calendar, .week) button[aria-pressed="true"],
+:global(html[data-theme="dark"]) .week button[aria-current="date"] {
+  background-color: var(--rd-tint) !important;
+  box-shadow: inset 0 0 0 1px var(--rd-accent-deep);
 }
