@@ -69,3 +69,34 @@
   max-width: 760px;
   margin-inline: auto;
 }
+
+:global(html[data-theme="dark"]) .frame {
+  background-color: #171b1d;
+}
+
+:global(html[data-theme="dark"]) .frame > header,
+:global(html[data-theme="dark"]) .frame div:has(> h1),
+:global(html[data-theme="dark"]) .frame div:has(> a[target="_blank"]):has(h1),
+:global(html[data-theme="dark"]) .frame div:has(> h2):has(+ section[aria-label="Tonight’s picks"]) {
+  --rd-text: #edf3f4;
+  --rd-body: #d2dddf;
+  --rd-muted: #b2c1c4;
+  --rd-faint: #a4b4b8;
+  --rd-line: #48565a;
+  --rd-line-soft: #394448;
+  --rd-card-line: #48565a;
+  --rd-panel: #303b3e;
+  --rd-accent-deep: #76dce5;
+  --rd-tint: #233f43;
+  --rd-red: #ffa598;
+  color: var(--rd-text);
+}
+
+:global(html[data-theme="dark"]) .frame > header,
+:global(html[data-theme="dark"]) .frame > header :is([role="menu"], [role="dialog"], :global(.rd-ib), button[aria-label="Menu"]) {
+  background-color: #22292c !important;
+}
+
+:global(html[data-theme="dark"]) .frame > header img[alt="OptiMenu"] {
+  filter: brightness(0) invert(1);
+}
