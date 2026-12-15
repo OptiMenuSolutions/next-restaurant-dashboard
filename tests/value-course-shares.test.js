@@ -29,12 +29,40 @@ test('course shares recover the original projected plates for every dish', () =>
   }
 });
 
-test('a missing salad assignment holds the date for review', () => {
-  const unassigned = new Map(menu);
-  unassigned.set('caesar', { restaurant_id: 'r', category: 'Salad' });
-  assert.deepEqual(valueCourseShares(night, rows, unassigned), {
-    status: 'pending', reason: 'course_assignment_required', dish_id: 'caesar',
-  });
+test('salads without an assignment are placed by protein, then by price against the mains', () => {
+  const auto = new Map(menu);
+  auto.set('burger', { restaurant_id: 'r', category: 'Burgers', price: 18 });
+  auto.set('toast', { restaurant_id: 'r', category: 'Signature Sandwiches', price: 16 });
+  auto.set('fish', { restaurant_id: 'r', category: 'Entrées', price: 28 });
+  auto.set('caesar', { restaurant_id: 'r', category: 'Salads', price: 12,
+    ingredient_names: ['Romaine', 'Grilled chicken breast'] });
+  auto.set('greens', { restaurant_id: 'r', category: 'Salads', price: 9, ingredient_names: ['Mixed greens'] });
+  const shares = valueCourseShares(night, rows, auto);
+  assert.equal(shares.status, 'ready');
+  assert.deepEqual(shares.courses.map(c => [c.course, c.dishes.map(d => d.dish_id)]),
+    [['entree', ['burger', 'toast', 'fish', 'caesar']], ['starter', ['greens', 'soup']]]);
+  auto.set('greens', { restaurant_id: 'r', category: 'Salads', price: 15, ingredient_names: ['Mixed greens'] });
+  assert.ok(valueCourseShares(night, rows, auto).courses[0].dishes.some(d => d.dish_id === 'greens'));
+  auto.set('greens', { restaurant_id: 'r', category: 'Salads', price: 15, course: 'starter' });
+  assert.ok(valueCourseShares(night, rows, auto).courses[1].dishes.some(d => d.dish_id === 'greens'));
+});
+
+test('restaurant category names map to courses, and unknown ones hold the date for review', () => {
+  const cases = [['Brick Oven Pizza', 'entree'], ['South of the Border', 'entree'], ['Main Courses', 'entree'],
+    ['Signature Starters', 'starter'], ['Soup', 'starter'], ["Kid's Entrée", 'kids'], ["Kid's Beverage", 'kids'],
+    ['Beverage', 'beverage'], ['Breakfast', 'breakfast'], ['Sides', 'side'], ['Dessert', 'dessert']];
+  for (const [category, course] of cases) {
+    const one = new Map(menu);
+    one.set('soup', { restaurant_id: 'r', category });
+    const result = valueCourseShares(night, rows, one);
+    assert.ok(result.courses.find(c => c.course === course).dishes.some(d => d.dish_id === 'soup'), category);
+  }
+  for (const category of ['Menu', '', null]) {
+    const one = new Map(menu);
+    one.set('soup', { restaurant_id: 'r', category });
+    assert.deepEqual(valueCourseShares(night, rows, one),
+      { status: 'pending', reason: 'course_assignment_required', dish_id: 'soup' });
+  }
 });
 
 test('incomplete and mixed forecasts cannot produce usable shares', () => {
