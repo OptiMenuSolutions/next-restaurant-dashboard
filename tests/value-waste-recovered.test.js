@@ -121,3 +121,25 @@ test('without-picks usage moves each ingredient by the plates each dish gained o
     dishes: [{ dish_id: 'salmon', share: 0.4 }, { dish_id: 'burger', share: 0.6 }] }] }, recipes);
   assert.deepEqual([...projected], [['fish', 120], ['beef', 240], ['bun', 30]]);
 });
+
+test('only lots that last 30 days or fewer count as perishable', () => {
+  // Same romaine numbers as the first fixture, plus tomato sauce good for 2 years and
+  // cheese good for 30 days, both used less on the pick night.
+  const [one] = fixtures;
+  const extra = (ingredient_id, use_by) => ({
+    ingredient_id, batches: [{ id: `${ingredient_id}-1`, received: '2026-12-07', use_by, quantity: 10, unit_cost: 5 }],
+    usage: [['2026-12-07', 1, 3]],
+  });
+  const withShelfStable = { ...one, nights: ['2026-12-07'],
+    ingredients: [...one.ingredients, extra('tomato sauce', '2028-12-07')] };
+  const result = run(withShelfStable).nights.get('2026-12-07');
+  assert.equal(result.status, 'settled');
+  assert.ok(Math.abs(result.waste_recovered - 2) < 1e-9);
+  assert.deepEqual(result.lots.map(l => l.ingredient_id), ['romaine']);
+
+  // Cheese good for exactly 30 days does count: its walk runs past the last night that
+  // happened, and this fixture has no forecast, so the night waits for one.
+  const withCheese = { ...one, nights: ['2026-12-07'], ingredients: [...one.ingredients, extra('cheese', '2027-01-06')] };
+  assert.deepEqual(run(withCheese).nights.get('2026-12-07'),
+    { status: 'pending', reason: 'projection_unavailable', ingredient_id: 'cheese', day: '2026-12-10' });
+});
