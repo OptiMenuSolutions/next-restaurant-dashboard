@@ -126,3 +126,30 @@ test('outcome, change detection and the pinned forecast run', () => {
   assert.equal(pinnedRun(runs, nights.slice(0, 1), '2026-12-08').id, 'a');
   assert.equal(pinnedRun(runs, [], '2026-12-08'), null);
 });
+
+test('a pick night the projection had closed is skipped and does not hold earlier nights', async () => {
+  const withClosedPick = () => {
+    const t = restaurantTables();
+    t.ai_recommendations.push({ restaurant_id: R, generated_date: '2026-12-09', recommendations: [{ title: 'Burger' }] });
+    t.projection_forecast_nights.push({ restaurant_id: R, run_id: 'run-dec8', target_date: '2026-12-09' });
+    return t;
+  };
+  const closed = {
+    ...rpcs,
+    value_course_input: args => (args.p_date === '2026-12-09'
+      ? { night: { restaurant_id: R, run_id: args.p_run, target_date: args.p_date, availability: 'closed' }, dishes: [] }
+      : rpcs.value_course_input(args)),
+    value_service_sales: args => (args.p_date === '2026-12-09'
+      ? { status: 'ready', dishes: [{ dish_id: 'd-salmon', sold: 0, picked: false }, { dish_id: 'd-burger', sold: 0, picked: true }] }
+      : rpcs.value_service_sales(args)),
+  };
+  const db = fakeSupabase(withClosedPick(), closed);
+  const result = await scoreValueNights(db, R, { now });
+  assert.deepEqual(result.written, [{ night: '2026-12-08', status: 'settled' }]);
+  assert.ok(close(db.tables.value_nights[0].waste_recovered, 4.12));
+
+  const preview = await scoreValueNights(fakeSupabase(withClosedPick(), { ...closed, restaurant_inventory_policy: () => null }),
+    R, { preview: { effectiveDate: '2026-12-07', through: '2026-12-10' } });
+  assert.deepEqual(preview.nights.map(n => [n.night, n.outcome.status]),
+    [['2026-12-08', 'settled'], ['2026-12-09', 'closed']]);
+});
