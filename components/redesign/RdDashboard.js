@@ -4,9 +4,9 @@
 // and passes it in already shaped by lib/rdDashboardAdapters.js and
 // lib/valueDashboard.js.
 //
-// Desktop fills the window exactly and never scrolls: the grid rows and
-// columns share the space, sizes scale with u(), and lists that run long
-// scroll inside their card. Phone stacks the cards and scrolls the page.
+// Desktop keeps the page in the viewport and scrolls overflowing card content.
+// The stacked layout scrolls vertically and the picks can swipe horizontally.
+import layout from "./RdDashboard.module.css";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { C, MONO, card, u, RdShell, RdHeader, RdPhoneHeader, RdLoading, RdError, serversViewHref, rdUser } from "./RdChrome";
@@ -18,7 +18,7 @@ const AMBER = "#9a6b12", AMBER_BG = "#fbf3e2", GREEN_BG = "#eaf3ec";
 export function useIsPhone() {
   const [phone, setPhone] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 900px)");
+    const mq = window.matchMedia("(max-width: 1159px), (max-height: 599px)");
     const on = () => setPhone(mq.matches);
     on();
     mq.addEventListener("change", on);
@@ -27,7 +27,7 @@ export function useIsPhone() {
   return phone;
 }
 
-// Sizes: plain pixels on a phone, window-scaled on desktop.
+// Dashboard design units stay constant as the grid resizes.
 const Ctx = createContext({ phone: false, S: u });
 const useS = () => useContext(Ctx);
 
@@ -35,17 +35,15 @@ const useS = () => useContext(Ctx);
 function Card({ tint, style, children }) {
   const { phone, S } = useS();
   return (
-    <section style={{ ...card, borderRadius: phone ? 16 : S(16), background: tint ? "#f5f7f7" : "#fff", display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden", ...style }}>
+    <section style={{ ...card, borderRadius: phone ? 16 : S(16), background: tint ? "#f5f7f7" : "#fff", display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden", ...style, ...(phone ? {} : { paddingInline: "var(--card-x)", paddingBlock: "var(--card-y)" }) }}>
       {children}
     </section>
   );
 }
 
-// The part of a card that scrolls when there is more than fits.
-// It fades out at the bottom edge, so a row cut off there reads as "more below".
+// Keep the heading and actions outside the scrolling list.
 function Scroll({ children, style }) {
-  const fade = "linear-gradient(to bottom, #000 calc(100% - 16px), transparent)";
-  return <div className="rd-noscroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", paddingBottom: 10, WebkitMaskImage: fade, maskImage: fade, ...style }}>{children}</div>;
+  return <div style={{ flex: 1, minHeight: 0, overflowY: "auto", ...style }}>{children}</div>;
 }
 
 /* ── Tonight's picks ─────────────────────────────────────────────── */
@@ -65,7 +63,7 @@ function Ticket({ t, flipped, onFlip }) {
         {t.perPlate && <> · <b style={{ color: C.text }}>{t.perPlate}</b> a plate</>}
       </span>
       {t.recipe.length > 0 && (
-        <button type="button" onClick={onFlip} aria-expanded={flipped} style={{ border: 0, background: "none", padding: `${S(4)} 0`, font: "inherit", fontSize: S(14), fontWeight: 700, color: C.body, cursor: "pointer", whiteSpace: "nowrap" }}>{label}</button>
+        <button type="button" onClick={onFlip} aria-expanded={flipped} style={{ border: 0, background: "none", minHeight: phone ? 44 : 32, padding: `${S(4)} 0`, font: "inherit", fontSize: S(14), fontWeight: 700, color: C.body, cursor: "pointer", whiteSpace: "nowrap" }}>{label}</button>
       )}
     </div>
   );
@@ -73,12 +71,12 @@ function Ticket({ t, flipped, onFlip }) {
     <div style={{ position: "relative", paddingTop: S(10), display: "flex", flexDirection: "column", minHeight: 0, scrollSnapAlign: phone ? "center" : undefined }}>
       <span aria-hidden="true" style={{ position: "absolute", top: -2, left: "50%", marginLeft: -24, width: 48, height: S(16), borderRadius: 5, background: "#dfe5e6", zIndex: 2 }} />
       <div style={{ flex: 1, minHeight: 0, display: "flex", filter: "drop-shadow(0 0 0.6px rgba(17,24,25,0.35)) drop-shadow(0 10px 14px rgba(17,24,25,0.09))" }}>
-        <article style={{ background: "#fff", borderTop: "4px solid " + t.line, borderRadius: "16px 16px 0 0", flex: 1, minHeight: phone ? 300 : 0, padding: `${S(16)} ${S(22)} ${S(22)}`, display: "flex", flexDirection: "column", clipPath: ZIGZAG, overflow: "hidden" }}>
+        <article style={{ background: "#fff", borderTop: "4px solid " + t.line, borderRadius: "16px 16px 0 0", flex: 1, minHeight: phone ? 300 : 0, padding: "var(--ticket-pad)", display: "flex", flexDirection: "column", clipPath: ZIGZAG, overflow: "hidden" }}>
           <span style={{ fontFamily: MONO, fontSize: S(11.5), fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: t.color }}>{t.label}</span>
-          <h3 style={{ fontSize: S(21), fontWeight: 800, letterSpacing: "-0.025em", marginTop: S(5), whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.title}</h3>
+          <h3 style={{ fontSize: S(21), fontWeight: 800, letterSpacing: "-0.025em", marginTop: S(5), lineHeight: 1.2, overflowWrap: "anywhere", flexShrink: 0 }}>{t.title}</h3>
           {!flipped ? (
             <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-              <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "safe center", padding: `${S(6)} 0`, overflow: "hidden" }}>
+              <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "safe center", padding: `${S(6)} 0`, overflowY: "auto" }}>
                 {t.plates != null ? (
                   <>
                     <div style={{ display: "flex", alignItems: "baseline", gap: S(8) }}>
@@ -150,8 +148,8 @@ function Picks({ tickets, status, onRetry }) {
     <section aria-label="Tonight’s picks" style={{ display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0 }}>
       <div aria-hidden="true" style={{ height: S(8), borderRadius: 6, background: "#e7ecec", margin: phone ? "0 16px" : 0, flex: "none" }} />
       {phone
-        ? <div className="rd-noscroll" style={{ display: "grid", gridAutoFlow: "column", gridAutoColumns: 296, gap: 14, overflowX: "auto", scrollSnapType: "x mandatory", padding: "0 16px 14px" }}>{list}</div>
-        : <div style={{ display: "grid", gridTemplateColumns: `repeat(${tickets.length},minmax(0,1fr))`, gap: S(18), flex: 1, minHeight: 0 }}>{list}</div>}
+        ? <div className={layout.carousel}>{list}</div>
+        : <div style={{ display: "grid", gridTemplateColumns: `repeat(${tickets.length},minmax(0,1fr))`, gap: "var(--dash-gap)", flex: 1, minHeight: 0 }}>{list}</div>}
     </section>
   );
 }
@@ -230,7 +228,7 @@ function TagTaps({ taps, tz }) {
 function RecentUpdates({ updates }) {
   const { phone, S } = useS();
   const [on, setOn] = useState(0);
-  const list = updates?.list || [];
+  const list = phone ? (updates?.list || []).slice(0, 5) : (updates?.list || []);
   const cur = list[Math.min(on, list.length - 1)];
   const rest = list.filter((x) => x !== cur);
   return (
@@ -241,18 +239,18 @@ function RecentUpdates({ updates }) {
       </div>
       {!list.length && <p style={{ fontSize: S(13.5), color: C.muted, lineHeight: 1.5 }}>Nothing new. Price changes, invoices to review and dishes below target show up here.</p>}
       {cur && (
-        <Link href={cur.href} style={{ background: "#fff", border: "1px solid #e1e7e8", borderRadius: S(12), padding: `${S(12)} ${S(14)}`, display: "flex", flexDirection: "column", color: C.text, flex: phone ? "none" : "1 1 auto", minHeight: phone ? 150 : S(110), overflow: "hidden" }}>
+        <Link href={cur.href} style={{ background: "#fff", border: "1px solid #e1e7e8", borderRadius: S(12), padding: `${S(12)} ${S(14)}`, display: "flex", flexDirection: "column", color: C.text, flex: "none", maxHeight: phone ? undefined : "48%", overflowY: "auto" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: S(8) }}>
             <span style={{ fontSize: S(11.5), fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: cur.color }}>{cur.label}</span>
             <span style={{ fontSize: S(11.5), color: C.faint }}>{cur.ago}</span>
           </div>
           <div style={{ fontSize: S(15), fontWeight: 800, lineHeight: 1.25, marginTop: S(6) }}>{cur.title}</div>
-          <div style={{ flex: 1, minHeight: 0, overflow: "hidden", fontSize: S(12.5), color: C.muted, marginTop: S(6), lineHeight: 1.5 }}>{cur.body}</div>
+          <div style={{ fontSize: S(12.5), color: C.muted, marginTop: S(6), lineHeight: 1.5 }}>{cur.body}</div>
           <div style={{ paddingTop: S(4), fontSize: S(12.5), fontWeight: 700, color: C.accentDeep }}>{cur.link}</div>
         </Link>
       )}
       {rest.length > 0 && (
-        <Scroll style={{ flex: phone ? "none" : "0 1 auto", marginTop: S(4) }}>
+        <Scroll style={{ flex: phone ? "none" : 1, marginTop: S(4) }}>
           {rest.map((x, i) => (
             <button key={x.id} type="button" onClick={() => setOn(list.indexOf(x))} style={{ display: "flex", alignItems: "center", gap: S(10), width: "100%", padding: `${S(7)} 0`, border: 0, borderTop: i ? "1px solid #e6ebec" : 0, background: "none", font: "inherit", textAlign: "left", cursor: "pointer" }}>
               <span style={{ width: S(26), height: S(26), borderRadius: S(8), background: x.bg, color: x.color, display: "flex", alignItems: "center", justifyContent: "center", flex: "none", fontSize: S(12), fontWeight: 800 }}>{x.label[0]}</span>
@@ -444,9 +442,9 @@ function PicksEarnedCard({ value }) {
   const v = useContext(ValueCtx);
   const freshDates = new Set(v.fresh.map((a) => a.date));
   return (
-    <Card style={{ padding: `${S(18)} ${S(22)}`, height: "100%" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: S(12), flex: "none" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: S(12), minWidth: 0 }}>
+    <Card style={{ padding: `${S(18)} ${S(22)}`, height: v.active || value?.loading ? "100%" : "auto", alignSelf: "start" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: S(6), flex: "none" }}>
+        <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: S(8), minWidth: 0 }}>
           <h2 style={{ fontSize: S(17), fontWeight: 800, letterSpacing: "-0.02em", whiteSpace: "nowrap" }}>What the picks earned</h2>
           <SettledChip v={v} />
         </div>
@@ -457,7 +455,7 @@ function PicksEarnedCard({ value }) {
           <div style={{ height: S(10), flex: "none" }} />
           <CalendarGrid v={v} freshDates={freshDates} />
           {v.ticket && (
-            <div style={{ flex: "none" }}>
+            <div className={layout.breakdown}>
               <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: S(10), margin: `${S(8)} 0 ${S(4)}`, paddingTop: S(7), borderTop: "1px solid #dfe5e6" }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: S(8) }}><span style={{ fontSize: S(14.5), fontWeight: 800 }}>{v.ticket.day}</span><span style={{ fontSize: S(12), fontWeight: 700, color: C.faint }}>{v.ticket.rel}</span></div>
                 <span style={{ fontSize: S(12), color: C.faint, whiteSpace: "nowrap" }}><span style={{ textDecoration: "underline dotted 2px " + C.faint, textUnderlineOffset: 4, fontWeight: 700 }}>dotted</span> = estimate, still settling</span>
@@ -482,7 +480,7 @@ function PicksEarnedTicket() {
   const v = useContext(ValueCtx);
   if (!v.active) return null;
   return (
-    <Card style={{ flex: "none", padding: `${S(14)} ${S(20)}` }}>
+    <Card style={{ flex: "none", maxHeight: "60%", overflowY: "auto", padding: `${S(14)} ${S(20)}` }}>
       <NightTicket t={v.ticket} />
     </Card>
   );
@@ -515,7 +513,7 @@ function PicksEarnedPhone({ value }) {
             </div>
           )}
           <div style={{ height: 10 }} />
-          {month ? <CalendarGrid v={v} rowH={36} freshDates={freshDates} /> : (
+          {month ? <CalendarGrid v={v} rowH={44} freshDates={freshDates} /> : (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4 }}>
               {week.map((c, k) => {
                 const on = c.date === v.selected;
@@ -556,7 +554,7 @@ function PicksEarnedPhone({ value }) {
 function RunningOut({ out }) {
   const { phone, S } = useS();
   return (
-    <Card tint style={{ padding: phone ? "16px 18px" : `${S(14)} ${S(20)}`, flex: phone ? "none" : 1 }}>
+    <Card tint style={{ padding: phone ? "16px 18px" : `${S(14)} ${S(20)}`, flex: phone || !out.rows.length ? "none" : 1 }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: S(10), marginBottom: S(4), flex: "none" }}>
         <h2 style={{ fontSize: S(17), fontWeight: 800, letterSpacing: "-0.02em" }}>Running out of time</h2>
         {!phone && <Link href="/client/ingredients" style={{ fontSize: S(13), fontWeight: 700, whiteSpace: "nowrap" }}>All ingredients →</Link>}
@@ -564,7 +562,7 @@ function RunningOut({ out }) {
       {!out.rows.length ? (
         <p style={{ fontSize: S(13.5), color: C.muted, lineHeight: 1.5 }}>Nothing is close to its use-by date in the next 3 days.</p>
       ) : (
-        <>
+        <div style={{ minHeight: 0, overflowY: "auto" }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: S(8), marginBottom: S(4), flex: "none" }}><span style={{ fontSize: S(22), fontWeight: 800, letterSpacing: "-0.03em" }}>{out.totalText}</span><span style={{ fontSize: S(13), color: C.body }}>at risk in the next 3 days</span></div>
           <div style={{ display: "flex", gap: 3, height: phone ? 26 : S(20), borderRadius: S(7), overflow: "hidden", margin: `${S(2)} 0 ${S(6)}`, flex: "none" }}>
             {out.rows.map((r, i) => <div key={i} style={{ flex: Math.max(1, Math.round(r.value)), background: r.bar, display: "flex", alignItems: "center", justifyContent: "center", fontSize: S(11), fontWeight: 800, color: "#fff", minWidth: 14, overflow: "hidden" }}>{r.value / Math.max(1, out.total) > 0.12 ? r.money : ""}</div>)}
@@ -579,7 +577,7 @@ function RunningOut({ out }) {
               </div>
             ))}
           </Scroll>
-        </>
+        </div>
       )}
       {phone && <Link href="/client/ingredients" style={{ marginTop: "auto", paddingTop: 8, fontSize: 14, fontWeight: 700 }}>All ingredients →</Link>}
     </Card>
@@ -598,7 +596,7 @@ export default function RdDashboard({
   const hello = `${greeting || "Welcome"}${user.first ? ", " + user.first : ""}.`;
   const set = ticketsStatus === "ready" && tickets.length ? "Tonight’s pass is set." : "";
   const servers = serversViewHref(account);
-  const S = phone ? (n) => n : u;
+  const S = u;
   const v = useValueCard(value, today);
 
   let body;
@@ -634,22 +632,22 @@ export default function RdDashboard({
     // Two rows share the height under the title: tonight's tickets on top,
     // the month and what's running out below. Nothing here scrolls the page.
     body = (
-      <main style={{ flex: 1, minHeight: 0, width: "100%", padding: `${u(16)} ${u(40)} ${u(20)}`, display: "flex", flexDirection: "column", gap: u(14) }}>
+      <main className={layout.main}>
         <div style={{ flex: "none" }}>
           <div style={{ fontFamily: MONO, fontSize: u(12), fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: C.faint }}>{titleKicker}</div>
           <h1 style={{ marginTop: u(4), fontSize: u(26), fontWeight: 800, letterSpacing: "-0.03em", lineHeight: 1.1 }}>{hello} {set && <span style={{ color: C.faint }}>{set}</span>}</h1>
         </div>
-        <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `minmax(0,1fr) ${u(330)}`, gridTemplateRows: "minmax(0,40fr) minmax(0,60fr)", gap: u(20) }}>
+        <div className={layout.grid}>
           <Picks tickets={tickets} status={ticketsStatus} onRetry={onRetryTickets} />
-          <div style={{ display: "flex", flexDirection: "column", gap: u(16), minHeight: 0 }}>
+          <div className={layout.rail}>
             <OptiScore optiScore={optiScore} />
             <TagTaps taps={taps} tz={tz} />
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: `${u(320)} minmax(0,1fr)`, gap: u(20), minWidth: 0, minHeight: 0 }}>
+          <div className={layout.history}>
             <RecentUpdates updates={updates} />
             <PicksEarnedCard value={value} />
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: u(16), minHeight: 0 }}>
+          <div className={layout.rail}>
             <PicksEarnedTicket />
             <RunningOut out={runningOut} />
           </div>
@@ -661,7 +659,7 @@ export default function RdDashboard({
   return (
     <Ctx.Provider value={{ phone, S }}>
       <ValueCtx.Provider value={v}>
-        <RdShell phone={phone}>
+        <RdShell phone={phone} className={layout.frame}>
           {phone ? <RdPhoneHeader active="dashboard" account={account} onSearch={onSearch} /> : <RdHeader active="dashboard" account={account} onSearch={onSearch} />}
           {body}
         </RdShell>

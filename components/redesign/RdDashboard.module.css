@@ -1,0 +1,71 @@
+.frame.frame {
+  --u: 0.0625rem;
+  --dash-width: 1680px;
+  --gutter: clamp(16px, calc(8vw - 75px), 40px);
+  --dash-gap: clamp(10px, min(1.4vw, 2dvh), 20px);
+  --card-x: clamp(12px, calc(3.4vw - 27px), 22px);
+  --card-y: clamp(8px, calc(4dvh - 18px), 16px);
+  --ticket-pad: var(--card-y) var(--card-x) calc(var(--card-y) + 8px);
+  --rd-header-gutter: max(var(--gutter), calc((100% - var(--dash-width)) / 2 + var(--gutter)));
+  min-width: 0;
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--dash-gap);
+  width: min(100%, var(--dash-width));
+  min-height: 0;
+  margin-inline: auto;
+  padding: var(--card-y) var(--gutter);
+}
+
+.grid,
+.history {
+  display: grid;
+  gap: var(--dash-gap);
+  min-width: 0;
+  min-height: 0;
+}
+
+.grid {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 23%, 350px);
+  grid-template-rows: clamp(180px, 38%, 300px) minmax(0, 1fr);
+}
+
+.history {
+  grid-template-columns: clamp(235px, 28%, 330px) minmax(0, 1fr);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dash-gap);
+  min-width: 0;
+  min-height: 0;
+}
+
+.breakdown {
+  flex: 0 1 auto;
+  max-height: min(43%, max(52px, calc(100% - 180px)));
+  overflow-y: auto;
+}
+
+.carousel {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: min(296px, 100%);
+  gap: 14px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 16px;
+  padding: 0 16px 14px;
+}
+
+.frame:not(:global(.rd-desk)) {
+  --ticket-pad: 16px 22px 22px;
+  max-width: 760px;
+  margin-inline: auto;
+}

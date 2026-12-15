@@ -854,7 +854,7 @@ export default function DashboardPage() {
      until it is rebuilt for the new ones. ── */
   const redesign = useRedesign();
   const showRedesign = redesign === true && !tourActive && !tour.active;
-  const { items: updateItems } = useClientNotifications(showRedesign ? 5 : 0);
+  const { items: updateItems } = useClientNotifications(showRedesign ? 30 : 0);
   const { data: extras, mutate: reloadExtras } = useSWR(
     showRedesign && restaurantId && today ? ["dashboard-extras", restaurantId, today] : null,
     async () => {

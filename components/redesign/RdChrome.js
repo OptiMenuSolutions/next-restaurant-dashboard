@@ -86,9 +86,9 @@ const RD_CSS = `
 `;
 
 // The desktop shell is pinned to the window; the phone shell grows and scrolls.
-export function RdShell({ children, style, phone }) {
+export function RdShell({ children, style, phone, className = "" }) {
   return (
-    <div className={phone ? "rd" : "rd rd-desk"} style={{ minHeight: phone ? "100vh" : undefined, display: "flex", flexDirection: "column", position: "relative", ...style }}>
+    <div className={`${phone ? "rd" : "rd rd-desk"} ${className}`} style={{ minHeight: phone ? "100vh" : undefined, display: "flex", flexDirection: "column", position: "relative", ...style }}>
       <Head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -177,7 +177,7 @@ export function RdHeader({ active, account, onSearch }) {
   const user = rdUser(account);
   const servers = serversViewHref(account);
   return (
-    <header style={{ height: u(64), display: "flex", alignItems: "center", justifyContent: "space-between", padding: `0 ${u(40)}`, borderBottom: "1px solid " + C.line, background: "#fff", flex: "none" }}>
+    <header style={{ height: u(64), display: "flex", alignItems: "center", justifyContent: "space-between", padding: `0 var(--rd-header-gutter, ${u(40)})`, borderBottom: "1px solid " + C.line, background: "#fff", flex: "none" }}>
       <div style={{ display: "flex", alignItems: "center", gap: u(26) }}>
         <Link href="/client/dashboard" aria-label="OptiMenu dashboard"><Logo h={u(26)} /></Link>
         <nav className="rd-nav" aria-label="Main" style={{ display: "flex", alignItems: "center" }}>
