@@ -70,3 +70,14 @@ test('incomplete and mixed forecasts cannot produce usable shares', () => {
   assert.throws(() => valueCourseShares(night, [...rows, rows[0]], menu), /duplicate/);
   assert.throws(() => valueCourseShares(night, [{ ...rows[0], run_id: 'other' }], menu), /Mixed/);
 });
+
+test('a dish the POS never offered is dropped and the rest of its course scales back to 100%', () => {
+  const result = valueCourseShares(night, rows, menu, new Set(['fish']));
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.unavailable, ['fish']);
+  const entree = result.courses.find(c => c.course === 'entree');
+  assert.equal(entree.projected_plates, 62.5);
+  assert.deepEqual(entree.dishes.map(d => [d.dish_id, d.share]),
+    [['burger', 0.4], ['toast', 0.2], ['caesar', 0.4]]);
+  assert.deepEqual(result.courses.find(c => c.course === 'starter').dishes.map(d => d.share), [0.5, 0.5]);
+});

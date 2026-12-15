@@ -90,3 +90,17 @@ test('a sold dish with no forecast row is listed, and a pick with no forecast ro
   assert.deepEqual(calculateNightProfitLift(forecast, facts),
     { status: 'pending', reason: 'pick_missing_from_forecast', dish_id: 'special' });
 });
+
+test('a pick the POS never offered that night is skipped instead of holding the night', () => {
+  const forecast = { status: 'ready', unavailable: ['eightysixed'], courses: [{ course: 'entree', dishes: [
+    { dish_id: 'pick', share: .5 }, { dish_id: 'other', share: .5 }] }] };
+  const facts = new Map([
+    ['pick', { sold: 6, picked: true, price: 10, recipe_cost: 4 }],
+    ['other', { sold: 4, picked: false, price: 8, recipe_cost: 3 }],
+    ['eightysixed', { sold: 0, picked: true, price: 25, recipe_cost: 9 }],
+  ]);
+  const result = calculateNightProfitLift(forecast, facts);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.profit_lift, 1);
+  assert.deepEqual(result.unforecast, []);
+});
