@@ -9,7 +9,7 @@
 import layout from "./RdDashboard.module.css";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { C, MONO, card, u, RdShell, RdHeader, RdPhoneHeader, RdLoading, RdError, serversViewHref, rdUser } from "./RdChrome";
+import { C, MONO, card, u, RdShell, RdHeader, RdPhoneHeader, RdError, serversViewHref, rdUser } from "./RdChrome";
 import { buildCalendar, defaultNight, nightTicket, newlySettled, GREEN } from "../../lib/valueDashboard";
 import { scoreBar, tapTime } from "../../lib/rdDashboardAdapters";
 
@@ -141,28 +141,40 @@ function Ticket({ t, flipped, onFlip }) {
   );
 }
 
+function LoadingCard({ label, height, style }) {
+  return (
+    <Card style={{ padding: 16, gap: 12, height, flex: height ? "0 1 auto" : 1, ...style }}>
+      <h2 aria-busy="true" aria-label={`Loading ${label}`} style={{ fontSize: 16, fontWeight: 800 }}>{label}</h2>
+      {[72, 48, 60].map((width) => (
+        <span key={width} aria-hidden="true" style={{ width: `${width}%`, height: 9, flexShrink: 0, borderRadius: 5, background: "currentColor", opacity: 0.09 }} />
+      ))}
+    </Card>
+  );
+}
+
 function Picks({ tickets, status, onRetry }) {
   const { phone, S } = useS();
   const [open, setOpen] = useState(-1);
-  if (status === "loading" || status === "error" || !tickets.length) {
+  const pending = status === "loading";
+  if (!pending && (status === "error" || !tickets.length)) {
     return (
       <Card tint style={{ alignItems: "center", justifyContent: "center", gap: S(10), padding: S(24), textAlign: "center", minHeight: phone ? 260 : 0, margin: phone ? "0 16px" : 0 }}>
-        {status === "loading" ? <RdLoading label="Picking tonight’s dishes…" /> : (
-          <>
-            <div style={{ fontSize: S(16), fontWeight: 800 }}>{status === "error" ? "Tonight’s picks didn’t load." : "No picks for tonight yet."}</div>
-            {status === "error" && onRetry && <button type="button" onClick={onRetry} style={{ height: S(40), padding: `0 ${S(18)}`, borderRadius: 999, border: 0, background: C.accent, color: "#fff", fontWeight: 700, cursor: "pointer" }}>Try again</button>}
-          </>
-        )}
+        <div style={{ fontSize: S(16), fontWeight: 800 }}>{status === "error" ? "Tonight’s picks didn’t load." : "No picks for tonight yet."}</div>
+        {status === "error" && onRetry && <button type="button" onClick={onRetry} style={{ height: S(40), padding: `0 ${S(18)}`, borderRadius: 999, border: 0, background: C.accent, color: "#fff", fontWeight: 700, cursor: "pointer" }}>Try again</button>}
       </Card>
     );
   }
-  const list = tickets.map((t, i) => <Ticket key={i} t={t} flipped={open === i} onFlip={() => setOpen(open === i ? -1 : i)} />);
+  const list = pending
+    ? ["Push tonight", "Recommend", "Mention"].map((label) => (
+        <LoadingCard key={label} label={label} height={phone ? 300 : undefined} style={{ marginTop: S(10) }} />
+      ))
+    : tickets.map((t, i) => <Ticket key={i} t={t} flipped={open === i} onFlip={() => setOpen(open === i ? -1 : i)} />);
   return (
     <section aria-label="Tonight’s picks" style={{ display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0 }}>
       <div aria-hidden="true" style={{ height: S(8), borderRadius: 6, background: "#e7ecec", margin: phone ? "0 16px" : 0, flex: "none" }} />
       {phone
         ? <div className={layout.carousel}>{list}</div>
-        : <div style={{ display: "grid", gridTemplateColumns: `repeat(${tickets.length},minmax(0,1fr))`, gap: "var(--dash-gap)", flex: 1, minHeight: 0 }}>{list}</div>}
+        : <div style={{ display: "grid", gridTemplateColumns: `repeat(${list.length},minmax(0,1fr))`, gap: "var(--dash-gap)", flex: 1, minHeight: 0 }}>{list}</div>}
     </section>
   );
 }
@@ -250,7 +262,7 @@ function RecentUpdates({ updates }) {
         <h2 style={{ fontSize: S(17), fontWeight: 800, letterSpacing: "-0.02em" }}>Recent updates</h2>
         {updates?.unread > 0 && <span style={{ fontSize: S(12.5), fontWeight: 800, color: "#fff", background: C.accent, borderRadius: 999, padding: `${S(2)} ${S(9)}` }}>{updates.unread} new</span>}
       </div>
-      {!list.length && <p style={{ fontSize: S(13.5), color: C.muted, lineHeight: 1.5 }}>Nothing new. Price changes, invoices to review and dishes below target show up here.</p>}
+      {!list.length && <p style={{ fontSize: S(13.5), color: C.muted, lineHeight: 1.5 }}>{updates?.error ? "Couldn’t load recent updates." : "Nothing new. Price changes, invoices to review and dishes below target show up here."}</p>}
       {cur && (
         <Link href={cur.href} style={{ background: "#fff", border: "1px solid #e1e7e8", borderRadius: S(12), padding: `${S(12)} ${S(14)}`, display: "flex", flexDirection: "column", color: C.text, flex: "none", maxHeight: phone ? undefined : "48%", overflowY: "auto" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: S(8) }}>
@@ -612,9 +624,29 @@ export default function RdDashboard({
   const S = u;
   const v = useValueCard(value, today);
 
+  const picks = <Picks tickets={tickets} status={loading ? "loading" : ticketsStatus} onRetry={onRetryTickets} />;
+  const score = loading
+    ? <LoadingCard label="OptiScore" height={phone ? 130 : 100} />
+    : <OptiScore optiScore={optiScore} />;
+  const tagTaps = loading || taps === undefined
+    ? <LoadingCard label="Tag taps" height={phone ? 130 : undefined} />
+    : <TagTaps taps={taps} tz={tz} />;
+  const risk = loading
+    ? <LoadingCard label="Running out of time" height={phone ? 140 : undefined} />
+    : <RunningOut out={runningOut} />;
+  const earningsPending = loading || value?.loading;
+  const earnings = earningsPending
+    ? <LoadingCard label="What the picks earned" height={phone ? 270 : undefined} />
+    : phone ? <PicksEarnedPhone value={value} /> : <PicksEarnedCard value={value} />;
+  const night = earningsPending
+    ? <LoadingCard label="Selected night" height={165} style={{ maxHeight: "60%" }} />
+    : <PicksEarnedTicket />;
+  const recent = loading || updates?.loading
+    ? <LoadingCard label="Recent updates" height={phone ? 180 : undefined} />
+    : <RecentUpdates updates={updates} />;
+
   let body;
-  if (loading) body = <RdLoading />;
-  else if (error) body = <RdError message="The dashboard didn’t load." onRetry={onRetry} />;
+  if (error && !loading) body = <RdError message="The dashboard didn’t load." onRetry={onRetry} />;
   else if (phone) {
     body = (
       <>
@@ -628,16 +660,16 @@ export default function RdDashboard({
             <h2 style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.02em" }}>Tonight’s picks</h2>
             {tickets.length > 1 && <span style={{ fontSize: 12, fontWeight: 600, color: C.faint }}>swipe for all {tickets.length} →</span>}
           </div>
-          <Picks tickets={tickets} status={ticketsStatus} onRetry={onRetryTickets} />
+          {picks}
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, padding: "0 16px 12px" }}>
-          <OptiScore optiScore={optiScore} />
-          <TagTaps taps={taps} tz={tz} />
+          {score}
+          {tagTaps}
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: "0 16px 28px" }}>
-          <RunningOut out={runningOut} />
-          <PicksEarnedPhone value={value} />
-          <RecentUpdates updates={updates} />
+          {risk}
+          {earnings}
+          {recent}
         </div>
       </>
     );
@@ -651,18 +683,18 @@ export default function RdDashboard({
           <h1 style={{ marginTop: u(4), fontSize: u(26), fontWeight: 800, letterSpacing: "-0.03em", lineHeight: 1.1 }}>{hello} {set && <span style={{ color: C.faint }}>{set}</span>}</h1>
         </div>
         <div className={layout.grid}>
-          <Picks tickets={tickets} status={ticketsStatus} onRetry={onRetryTickets} />
+          {picks}
           <div className={layout.rail}>
-            <OptiScore optiScore={optiScore} />
-            <TagTaps taps={taps} tz={tz} />
+            {score}
+            {tagTaps}
           </div>
           <div className={layout.history}>
-            <RecentUpdates updates={updates} />
-            <PicksEarnedCard value={value} />
+            {recent}
+            {earnings}
           </div>
           <div className={layout.rail}>
-            <PicksEarnedTicket />
-            <RunningOut out={runningOut} />
+            {night}
+            {risk}
           </div>
         </div>
       </main>

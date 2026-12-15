@@ -854,8 +854,8 @@ export default function DashboardPage() {
      until it is rebuilt for the new ones. ── */
   const redesign = useRedesign();
   const showRedesign = redesign === true && !tourActive && !tour.active;
-  const { items: updateItems } = useClientNotifications(showRedesign ? 30 : 0);
-  const { data: extras, mutate: reloadExtras } = useSWR(
+  const { items: updateItems, loading: updatesLoading, error: updatesError } = useClientNotifications(showRedesign ? 30 : 0);
+  const { data: extras, error: extrasError, mutate: reloadExtras } = useSWR(
     showRedesign && restaurantId && today ? ["dashboard-extras", restaurantId, today] : null,
     async () => {
       const { data: { session } } = await supabase.auth.getSession();
@@ -868,6 +868,8 @@ export default function DashboardPage() {
     },
     { dedupingInterval: 300000, revalidateOnFocus: false }
   );
+
+  const extrasPending = !!(showRedesign && restaurantId && today && !extras && !extrasError);
 
   const firstName = (userName || "").split(" ")[0] || "there";
   const initials = (userName || "")
@@ -900,10 +902,10 @@ export default function DashboardPage() {
             ticketsStatus={recsStatus}
             onRetryTickets={() => reloadRecs()}
             optiScore={{ value: optiScoreDetail.value, label: optiScoreDetail.label, buckets: optiScoreDetail.buckets || [] }}
-            taps={extras ? extras.taps : []}
-            updates={toRecentUpdates(updateItems)}
+            taps={extrasPending ? undefined : extras?.taps ?? null}
+            updates={{ ...toRecentUpdates(updateItems), loading: updatesLoading, error: updatesError }}
             runningOut={toRunningOut({ projectedWaste, wasteRisk: data.wasteRisk })}
-            value={extras ? (extras.value ? { ...extras.value, from: extras.from } : null) : { active: false, loading: true, nights: [] }}
+            value={extras?.value ? { ...extras.value, from: extras.from } : extrasPending ? { loading: true } : null}
             onSearch={() => setSearchOpen(true)}
           />
           {shownConfirmations.length === 0 && (
