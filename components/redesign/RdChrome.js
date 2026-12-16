@@ -83,6 +83,12 @@ const RD_CSS = `
 @keyframes rd-sheet-up{from{transform:translateY(100%)}to{transform:translateY(0)}}
 @keyframes rd-fade{from{opacity:0}to{opacity:1}}
 @keyframes rd-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce) {
+  .rd, .rd * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
 `;
 
 // The desktop shell is pinned to the window; the phone shell grows and scrolls.
