@@ -890,6 +890,7 @@ export default function DashboardPage() {
       {redesign === null ? null : showRedesign ? (
         <>
           <RdDashboard
+            key={`${restaurantId}:${account?.user?.id}`}
             account={account}
             loading={loading}
             error={error}

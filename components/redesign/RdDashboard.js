@@ -292,34 +292,67 @@ function RecentUpdates({ updates }) {
 
 /* ── What the picks earned ───────────────────────────────────────── */
 
-const SEEN_KEY = "om_value_seen";
-function readSeen() { try { return localStorage.getItem(SEEN_KEY) || ""; } catch { return ""; } }
+function readSeen(prefix) {
+  const dates = new Set();
+  if (!prefix) return dates;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix)) dates.add(key.slice(prefix.length));
+    }
+  } catch {}
+  return dates;
+}
 
-function useValueCard(value, today) {
+function useValueCard(value, today, restaurantId, userId) {
   const [page, setPage] = useState(0);
   const [sel, setSel] = useState(null);
-  const [seenUpTo, setSeenUpTo] = useState("");
-  const [dismissed, setDismissed] = useState(false);
-  useEffect(() => { setSeenUpTo(readSeen()); }, []);
+  const prefix = restaurantId && userId ? `om_settlement_seen:${restaurantId}:${userId}:` : null;
+  const [seen, setSeen] = useState(null);
+
+  useEffect(() => {
+    const refresh = () => setSeen(readSeen(prefix));
+    const onStorage = (event) => {
+      if (event.key === null || (prefix && event.key.startsWith(prefix))) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    refresh();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [prefix]);
   const nights = value?.nights || [];
   const cal = useMemo(() => (today ? buildCalendar(nights, today, page) : null), [nights, today, page]);
   const byDate = useMemo(() => new Map(nights.map((n) => [n.date, n])), [nights]);
-  const fresh = useMemo(() => (today ? newlySettled(nights, today).filter((a) => a.date > seenUpTo) : []), [nights, today, seenUpTo]);
+  const fresh = useMemo(() => {
+    if (!today || !seen) return [];
+    return newlySettled(nights, today).filter(night => !seen.has(night.date));
+  }, [nights, today, seen]);
   const selected = sel && cal?.cells.some((c) => c.date === sel && c.pickable) ? sel : cal ? defaultNight(cal.cells) : null;
   const ticket = selected ? nightTicket(byDate.get(selected), today) : null;
-  const markSeen = () => {
-    const newest = fresh.map((a) => a.date).sort().at(-1);
-    if (newest) { try { localStorage.setItem(SEEN_KEY, newest); } catch {} setSeenUpTo(newest); }
+  const markSeen = (date) => {
+    if (prefix) {
+      try { localStorage.setItem(prefix + date, "1"); } catch {}
+    }
+    setSeen(previous => new Set(previous).add(date));
   };
   const canNext = page > 0;
   // Earlier weeks only while they hold tracked nights that were loaded.
   const firstDate = [value?.effectiveDate, value?.from].filter(Boolean).sort().at(-1);
   const canPrev = !!(cal && firstDate && cal.start > firstDate);
   return {
-    active: !!(value?.active && cal), cal, ticket, selected, fresh, dismissed,
-    pick: (d) => { setSel(d); if (fresh.some((a) => a.date === d)) markSeen(); },
-    view: () => { if (fresh[0]) { const w = buildCalendar(nights, today, 0); if (!w.cells.some((c) => c.date === fresh[0].date)) setPage(0); setSel(fresh[0].date); } markSeen(); },
-    dismiss: () => { setDismissed(true); markSeen(); },
+    active: !!(value?.active && cal), cal, ticket, selected, fresh,
+    pick: (date) => {
+      setSel(date);
+      if (fresh.some(night => night.date === date)) markSeen(date);
+    },
+    view: () => {
+      const settled = fresh[0];
+      if (!settled || !cal) return;
+      const daysFromPageEnd = (Date.parse(cal.end) - Date.parse(settled.date)) / 86400000;
+      setPage(Math.max(0, page + Math.floor(daysFromPageEnd / 35)));
+      setSel(settled.date);
+      markSeen(settled.date);
+    },
+    dismiss: () => { if (fresh[0]) markSeen(fresh[0].date); },
     prev: () => canPrev && setPage(page + 1), next: () => canNext && setPage(page - 1), canPrev, canNext,
   };
 }
@@ -444,7 +477,7 @@ function ValueEmpty({ value }) {
 
 function SettledChip({ v }) {
   const { S } = useS();
-  if (!v.active || !v.fresh.length || v.dismissed) return null;
+  if (!v.active || !v.fresh.length) return null;
   return <button type="button" onClick={v.view} style={{ font: "inherit", fontSize: S(11.5), fontWeight: 800, color: "#fff", background: GREEN, border: 0, borderRadius: 999, padding: `${S(3)} ${S(10)}`, cursor: "pointer", whiteSpace: "nowrap" }}>{v.fresh.length} night{v.fresh.length === 1 ? "" : "s"} settled · view</button>;
 }
 
@@ -517,7 +550,7 @@ function PicksEarnedPhone({ value }) {
   const [month, setMonth] = useState(false);
   const freshDates = new Set(v.fresh.map((a) => a.date));
   const week = v.active ? v.cal.cells.slice(-7) : [];
-  const banner = v.fresh[0] && !v.dismissed ? v.fresh[0] : null;
+  const banner = v.fresh[0];
   return (
     <Card style={{ padding: "16px 16px 18px", overflow: "visible" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
@@ -628,7 +661,7 @@ export default function RdDashboard({
   const set = ticketsStatus === "ready" && tickets.length ? "Tonight’s pass is set." : "";
   const servers = serversViewHref(account);
   const S = u;
-  const v = useValueCard(value, today);
+  const v = useValueCard(value, today, account?.profile?.restaurant_id, account?.user?.id);
 
   const picks = <Picks tickets={tickets} status={loading ? "loading" : ticketsStatus} onRetry={onRetryTickets} />;
   const score = loading
