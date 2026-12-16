@@ -70,6 +70,14 @@
   margin-inline: auto;
 }
 
+.frame:not(:global(.rd-desk)) section:has(.week, .calendar) button {
+  min-height: 44px;
+}
+
+.frame:not(:global(.rd-desk)) section:has(.week, .calendar) button:not([aria-pressed]) {
+  min-width: 44px;
+}
+
 :global(html[data-theme="dark"]) .frame {
   background-color: #171b1d;
   --rd-surface: #22292c;
