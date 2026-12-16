@@ -7,6 +7,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import supabase from "../../lib/supabaseClient";
 import { C } from "./RdChrome";
+import { useIsPhone } from "./RdDashboard";
+import styles from "./RdDashboard.module.css";
 import { shortDay } from "../../lib/valueDashboard";
 import { pickShortfall } from "../../lib/rdDashboardAdapters";
 
@@ -19,15 +21,14 @@ function qty(n, unit) {
 
 const btn = (kind) => ({
   border: 0, margin: 0, font: "inherit", cursor: "pointer", height: 40, padding: kind === "link" ? "0 10px" : "0 18px", borderRadius: 999, fontSize: 14, fontWeight: 700,
-  background: kind === "dark" ? C.text : kind === "light" ? "#fff" : "none",
-  color: kind === "dark" ? "#fff" : kind === "link" ? C.body : C.text,
+  background: kind === "dark" ? C.text : kind === "light" ? "var(--rd-surface, #fff)" : "none",
+  color: kind === "dark" ? "var(--rd-surface, #fff)" : kind === "link" ? C.body : C.text,
   boxShadow: kind === "light" ? "inset 0 0 0 1.5px #c8d0d2" : "none",
 });
 
 export default function RdShortfallPopup({ shortfalls, greetingName, today, onAnswered }) {
   const pick = useMemo(() => pickShortfall(shortfalls), [shortfalls]);
-  const [phone, setPhone] = useState(false);
-  useEffect(() => { setPhone(window.matchMedia("(max-width: 900px)").matches); }, []);
+  const phone = useIsPhone();
   const [step, setStep] = useState("ask");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -75,20 +76,20 @@ export default function RdShortfallPopup({ shortfalls, greetingName, today, onAn
   }
 
   const sheet = phone
-    ? { position: "fixed", left: 0, right: 0, bottom: 0, maxHeight: "92vh", overflowY: "auto", background: "#fff", borderRadius: "22px 22px 0 0", padding: "22px 18px calc(22px + env(safe-area-inset-bottom,0px))", boxShadow: "0 -18px 40px rgba(17,24,25,0.2)", animation: "rd-sheet-up .28s cubic-bezier(.25,.8,.35,1) both" }
-    : { position: "relative", width: 580, maxWidth: "calc(100vw - 40px)", maxHeight: "calc(100vh - 60px)", overflowY: "auto", background: "#fff", borderRadius: 20, boxShadow: "0 30px 80px rgba(17,24,25,0.3)", padding: "28px 30px 24px" };
+    ? { position: "fixed", left: 0, right: 0, bottom: 0, maxHeight: "92dvh", overflowY: "auto", background: "var(--rd-surface, #fff)", borderRadius: "22px 22px 0 0", padding: "22px 18px calc(22px + env(safe-area-inset-bottom,0px))", boxShadow: "0 -18px 40px rgba(17,24,25,0.2)", animation: "rd-sheet-up .28s cubic-bezier(.25,.8,.35,1) both" }
+    : { position: "relative", width: 580, maxWidth: "calc(100vw - 40px)", maxHeight: "calc(100dvh - 60px)", overflowY: "auto", background: "var(--rd-surface, #fff)", borderRadius: 20, boxShadow: "0 30px 80px rgba(17,24,25,0.3)", padding: "28px 30px 24px" };
   const h2 = { fontSize: phone ? 22 : 25, fontWeight: 800, letterSpacing: "-0.025em", lineHeight: 1.2, marginTop: 4 };
   const p = { fontSize: 15, lineHeight: 1.55, color: C.body, marginTop: 8 };
-  const option = { display: "block", width: "100%", textAlign: "left", border: "1px solid " + C.line, background: "#fff", borderRadius: 14, padding: "14px 16px", marginTop: 10, cursor: "pointer", font: "inherit", color: C.text };
+  const option = { display: "block", width: "100%", textAlign: "left", border: "1px solid " + C.line, background: "var(--rd-surface, #fff)", borderRadius: 14, padding: "14px 16px", marginTop: 10, cursor: "pointer", font: "inherit", color: C.text };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(17,24,25,0.42)", display: "flex", alignItems: phone ? "flex-end" : "center", justifyContent: "center", zIndex: 400 }}>
+    <div className={styles.shortfall} style={{ position: "fixed", inset: 0, background: "rgba(17,24,25,0.42)", display: "flex", alignItems: phone ? "flex-end" : "center", justifyContent: "center", zIndex: 400 }}>
       <section role="dialog" aria-modal="true" aria-labelledby="ov-title" style={sheet}>
         <button type="button" onClick={later} aria-label="Close, ask me tomorrow" style={{ position: "absolute", top: 14, right: 14, width: 36, height: 36, borderRadius: "50%", border: 0, background: "none", color: C.muted, fontSize: 15, cursor: "pointer" }}>✕</button>
 
         {step === "ask" && (
           <>
-            {greetingName && <div style={{ fontSize: 13, fontWeight: 800, color: "#9a6b12" }}>{greetingName}</div>}
+            {greetingName && <div style={{ fontSize: 13, fontWeight: 800, color: "var(--rd-amber-ink, #9a6b12)" }}>{greetingName}</div>}
             <h2 id="ov-title" style={h2}>Did a delivery of {lower} come in that we don’t have?</h2>
             <p style={p}>Sales on {night} used {qty(s.used, s.unit)} of {lower}, but your inventory only had {qty(s.onRecord, s.unit)}. That’s {qty(s.missing, s.unit)} more than we have on record. If an invoice is missing, upload it and the numbers fix themselves.</p>
             <div style={{ marginTop: 18 }}>
@@ -97,10 +98,10 @@ export default function RdShortfallPopup({ shortfalls, greetingName, today, onAn
                 <span style={{ width: onRecordPct + "%", background: C.accentDeep }} />
                 <span style={{ flex: 1, background: "repeating-linear-gradient(135deg,#e9b949 0 6px,#f4d58d 6px 12px)" }} />
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginTop: 7, fontSize: 12.5, fontWeight: 700 }}><span style={{ color: C.accentDeep }}>{qty(s.onRecord, s.unit)} on record</span><span style={{ color: "#9a6b12" }}>{qty(s.missing, s.unit)} not on record</span></div>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginTop: 7, fontSize: 12.5, fontWeight: 700 }}><span style={{ color: C.accentDeep }}>{qty(s.onRecord, s.unit)} on record</span><span style={{ color: "var(--rd-amber-ink, #9a6b12)" }}>{qty(s.missing, s.unit)} not on record</span></div>
             </div>
             {pick.others.length > 0 && (
-              <div style={{ marginTop: 16, background: "#f5f7f7", borderRadius: 12, padding: "12px 14px", fontSize: 13.5, lineHeight: 1.5, color: C.body }}>
+              <div style={{ marginTop: 16, background: "var(--rd-tinted, #f5f7f7)", borderRadius: 12, padding: "12px 14px", fontSize: 13.5, lineHeight: 1.5, color: C.body }}>
                 Also over that night: {pick.others.slice(0, 3).map((o) => `${o.name} by ${qty(o.missing, o.unit)}`).join(", ")}{pick.others.length > 3 ? `, and ${pick.others.length - 3} more` : ""}.
               </div>
             )}
