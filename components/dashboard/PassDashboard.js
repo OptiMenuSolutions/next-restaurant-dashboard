@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { MobileHeader, MobileNav, LoadingState, ErrorState, useTheme } from "../client/ClientChrome";
 import NotificationBell from "../client/NotificationBell";
+import { shortDay, signedMoney, waitingText } from "../../lib/valueDashboard";
 import ProjectedWasteCard from "./ProjectedWasteCard.js";
 
 /**
@@ -233,6 +234,33 @@ function useMediaQuery(query) {
 
 /* ── component ──────────────────────────────────────────────────────── */
 
+function nightTotal(night) {
+  if (!night || !["open", "settled"].includes(night.status) ||
+      night.wasteRecovered == null || night.profitLift == null) return null;
+  return night.wasteRecovered + night.profitLift;
+}
+
+function NightValue({ night, onClose }) {
+  const date = night.status === "settled" ? night.settledOn : night.settlesOn;
+  const status = night.status === "settled" ? "Settled" : night.status === "open" ? "Estimate" : "Pending";
+  const rows = [["Waste recovered", night.wasteRecovered], ["Profit lift", night.profitLift], ["Combined total", nightTotal(night)]];
+  return (
+    <div style={{ borderTop: "1px dashed var(--line)", paddingTop: 6 }}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+        <strong>{shortDay(night.date)} · {status}</strong>
+        <button type="button" onClick={onClose} style={{ color: "inherit", background: "none", border: 0, cursor: "pointer" }}>Close ✕</button>
+      </div>
+      {rows.map(([label, value]) => (
+        <div key={label} style={{ display: "flex", justifyContent: "space-between", paddingTop: 3 }}>
+          <span>{label}</span><strong>{signedMoney(value)}</strong>
+        </div>
+      ))}
+      {night.status === "pending" ? waitingText(night.reason)
+        : date && <small>{status === "Settled" ? "Settled" : "Final by"} {shortDay(date)}</small>}
+    </div>
+  );
+}
+
 export default function PassDashboard({
   loading = false,
   error = null,
@@ -260,6 +288,10 @@ export default function PassDashboard({
   week = DEMO_WEEK,
   weekData = [],
   monthWeekData = [],
+  liveCalendar = false,
+  calendarValue,
+  calendarError,
+  onRetryCalendar,
   weekExtraSold = 0,
   weekWasteSaved = 0,
   hitRate = 0,
@@ -305,11 +337,25 @@ export default function PassDashboard({
     }) || null;
   }, [openCalendarDay, monthWeekData, week.viewYear, week.viewMonth]);
 
+  const selectedNight = calendarValue?.nights.find(n => Number(n.date.slice(-2)) === openCalendarDay);
+  const valueDetail = liveCalendar && (
+    <div aria-live="polite" style={{ marginTop: 8, fontSize: 12, color: "var(--text)" }}>
+      {calendarError ? <button type="button" onClick={onRetryCalendar}>Retry nightly earnings</button>
+        : !calendarValue ? "Loading nightly earnings…"
+        : selectedNight ? <NightValue night={selectedNight} onClose={() => setOpenCalendarDay(null)} />
+        : calendarValue.nights.length ? "Select a service night to see its earnings."
+        : "No scored nights this month."}
+    </div>
+  );
+
   const cells = useMemo(() => {
     const out = [];
+    const byDay = new Map((calendarValue?.nights || []).map(n => [Number(n.date.slice(-2)), n]));
     const lead = week.firstWeekdayIndex || 0;
     for (let i = 0; i < lead; i++) out.push({ blank: true, key: "b" + i });
     for (let d = 1; d <= (week.daysInMonth || 31); d++) {
+      const night = byDay.get(d);
+      const total = nightTotal(night);
       const v = week.days ? week.days[d] : undefined;
       const noData = v === null; // on or before signup: no real history
       const has = v !== undefined && v !== null;
@@ -319,18 +365,18 @@ export default function PassDashboard({
         key: "d" + d,
         day: d,
         today,
-        sub: noData ? "—" : has ? (v > 0 ? "+" + v : String(v)) : "",
+        sub: liveCalendar ? (!night ? "" : night.status === "pending" ? "…" : signedMoney(total)) : noData ? "—" : has ? (v > 0 ? "+" + v : String(v)) : "",
         // Plain cells; only the number carries color: green for a gain,
         // grey for flat or a dip. Tonight is outlined in teal.
         bg: has || noData ? "var(--panel)" : "transparent",
         border: openCalendarDay === d || today ? "var(--accent)" : has || noData ? "var(--line)" : "transparent",
         numColor: today ? "var(--accent-deep)" : future ? "var(--faint)" : has || noData ? "var(--text)" : "var(--muted)",
-        subColor: noData ? "var(--faint)" : has ? (v > 0 ? "var(--green)" : "var(--muted)") : "transparent",
-        clickable: has && !future,
+        subColor: liveCalendar ? (total > 0 ? "var(--green)" : total < 0 ? "var(--red)" : "var(--muted)") : noData ? "var(--faint)" : has ? (v > 0 ? "var(--green)" : "var(--muted)") : "transparent",
+        clickable: liveCalendar ? Boolean(night) && !future && !today : has && !future,
       });
     }
     return out;
-  }, [week, openCalendarDay]);
+  }, [week, openCalendarDay, liveCalendar, calendarValue]);
 
   const header = (
     <div
@@ -734,7 +780,8 @@ export default function PassDashboard({
           )}
         </div>
 
-        {openCalendarDayEntry && (
+        {valueDetail}
+        {!liveCalendar && openCalendarDayEntry && (
           <div style={{ marginTop: "12px", background: "var(--paper)", border: "1px dashed var(--paper-line)", borderRadius: "10px", padding: "10px 12px", fontFamily: MONO, color: "var(--ink)" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
               <span style={{ fontSize: "10px", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--ink-soft)" }}>{openCalendarDayEntry.dayLabel} · dish performance</span>
@@ -1225,7 +1272,10 @@ export default function PassDashboard({
                     c.blank ? (
                       <span key={c.key} />
                     ) : (
-                      <div
+                      <button
+                        type="button"
+                        disabled={!c.clickable}
+                        aria-label={`Day ${c.day}${c.sub ? ", " + c.sub : ""}`}
                         key={c.key}
                         onClick={() => c.clickable && setOpenCalendarDay((prev) => (prev === c.day ? null : c.day))}
                         style={{
@@ -1242,12 +1292,13 @@ export default function PassDashboard({
                       >
                         <span style={{ fontSize: "13px", fontWeight: c.today ? 800 : 600, color: c.numColor, lineHeight: 1 }}>{c.day}</span>
                         <span style={{ fontFamily: MONO, fontSize: "10px", fontWeight: 500, lineHeight: 1, color: c.subColor }}>{c.sub}</span>
-                      </div>
+                      </button>
                     )
                   )}
                 </div>
 
-                {openCalendarDayEntry && (
+                {valueDetail}
+                {!liveCalendar && openCalendarDayEntry && (
                   <div
                     style={{
                       marginTop: "10px",

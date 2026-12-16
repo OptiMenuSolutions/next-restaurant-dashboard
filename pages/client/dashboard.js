@@ -869,6 +869,22 @@ export default function DashboardPage() {
     { dedupingInterval: 300000, revalidateOnFocus: false }
   );
 
+  const liveCalendar = redesign === false && !tourActive && !tour.active;
+  const calendarEnd = viewDate && (viewDate.isCurrentMonth ? today : shiftProjectionDate(viewDate.to, 1));
+  const { data: calendarValue, error: calendarError, mutate: reloadCalendar } = useSWR(
+    liveCalendar && restaurantId && calendarEnd
+      ? ["legacy-calendar-value", restaurantId, viewDate.from, calendarEnd] : null,
+    async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const query = new URLSearchParams({ section: "calendar", from: viewDate.from, today: calendarEnd });
+      const response = await fetch(`/api/client/dashboard-extras?${query}`, {
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      if (!response.ok) throw new Error("Could not load nightly earnings");
+      return response.json();
+    }
+  );
+
   const extrasPending = !!(showRedesign && restaurantId && today && !extras && !extrasError);
 
   const firstName = (userName || "").split(" ")[0] || "there";
@@ -938,6 +954,10 @@ export default function DashboardPage() {
         onRetryWasteAssessment={() => { void reloadWasteAssessment().catch(() => {}); }}
         onOpenWasteConfirmation={id => setCardConfirmation({ restaurantId, id })}
         week={week}
+        calendarValue={calendarValue}
+        calendarError={calendarError}
+        onRetryCalendar={() => reloadCalendar()}
+        liveCalendar={liveCalendar}
         weekData={last7WeekData}
         monthWeekData={weekData}
         weekExtraSold={weekExtraSold}

@@ -164,6 +164,14 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'today and from are required as YYYY-MM-DD' });
   }
   try {
+    if (req.query.section === 'calendar') {
+      const span = (Date.parse(today) - Date.parse(from)) / 86400000;
+      if (!Number.isFinite(span) || span > 31) {
+        return res.status(400).json({ error: 'Request one calendar month at a time' });
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json(await readValue(restaurantId, from, today));
+    }
     const { data: rest } = await db.from('restaurants').select('operational_timezone').eq('id', restaurantId).single();
     const tz = rest?.operational_timezone || 'America/New_York';
     const part = async (fn) => { try { return { ok: true, data: await fn() }; } catch (e) { console.error('[dashboard-extras]', e.message); return { ok: false }; } };
