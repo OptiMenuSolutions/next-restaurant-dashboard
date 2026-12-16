@@ -49,7 +49,7 @@ export default function BillingScreen({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 18px" }}>
                 <div>
                   <div style={{ fontSize: 16, fontWeight: 700 }}>{plan.name}</div>
-                  <div style={{ fontSize: 12.5, color: "var(--faint)", marginTop: 3 }}>Renews monthly · locked-in rate for life</div>
+                  <div style={{ fontSize: 12.5, color: "var(--faint)", marginTop: 3 }}>Renews monthly · Cancel anytime</div>
                 </div>
                 <div style={{ fontSize: 16, fontWeight: 700, color: "var(--accent-deep)" }}>{plan.price}</div>
               </div>

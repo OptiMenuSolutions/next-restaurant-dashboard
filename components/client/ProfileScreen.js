@@ -251,7 +251,7 @@ export default function ProfileScreen({
               <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: "-0.02em" }}>{user.name}</div>
               <div style={{ fontSize: 12.5, color: "var(--faint)", marginTop: 2 }}>{user.email}</div>
               <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 8, fontFamily: "'IBM Plex Mono',monospace", fontSize: 10.5, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", padding: "3px 10px", borderRadius: 20, background: "var(--accent-tint)", color: "var(--accent-deep)" }}>
-                <span style={{ width: 5, height: 5, borderRadius: "50%", background: "var(--accent)" }} />Founding member
+                <span style={{ width: 5, height: 5, borderRadius: "50%", background: "var(--accent)" }} />Single location
               </div>
             </div>
           </div>
@@ -314,10 +314,10 @@ export default function ProfileScreen({
                 <div style={{ padding: "14px 18px", borderBottom: "1px solid var(--line-soft)" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
                     <div style={rowLabel}>Current plan</div>
-                    <div style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: 600, color: "var(--accent-deep)" }}>$59 / month</div>
+                    <div style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: 600, color: "var(--accent-deep)" }}>$85 / month</div>
                   </div>
-                  <div style={{ fontSize: 14.5, fontWeight: 600 }}>Founding member</div>
-                  <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 4, lineHeight: 1.5 }}>Locked-in rate for life. Renews monthly.</div>
+                  <div style={{ fontSize: 14.5, fontWeight: 600 }}>Single location</div>
+                  <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 4, lineHeight: 1.5 }}>Renews monthly. Cancel anytime.</div>
                 </div>
                 <NavLink href="/client/billing" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 18px", color: "var(--text)" }}>
                   <div>
@@ -636,7 +636,7 @@ export default function ProfileScreen({
                 )}
               </div>
 
-              <div style={{ textAlign: "center", fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, letterSpacing: "0.08em", color: "var(--faint)", marginBottom: 20 }}>OptiMenu · Founding member plan · v1.0</div>
+              <div style={{ textAlign: "center", fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, letterSpacing: "0.08em", color: "var(--faint)", marginBottom: 20 }}>OptiMenu · v1.0</div>
               </div>
 
               {threadId && (

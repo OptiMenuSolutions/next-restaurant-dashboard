@@ -73,8 +73,8 @@ function BillingPage() {
           }
           if (json.planName || json.amount) {
             setPlan({
-              name: json.planName || "Founding member",
-              price: json.amount ? `${json.amount}/mo` : "$59/mo",
+              name: json.planName || "Single location plan",
+              price: json.amount ? `${json.amount}/mo` : "$85/mo",
             });
           }
         }

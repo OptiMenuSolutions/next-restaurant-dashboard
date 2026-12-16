@@ -40,7 +40,7 @@ export default async function handler(req, res) {
     });
 
     const price = subscription.items.data[0]?.price;
-    const planName = price?.nickname || price?.product?.name || 'Founding member';
+    const planName = price?.nickname || price?.product?.name || 'Single location plan';
     const amount = price?.unit_amount != null ? `$${(price.unit_amount / 100).toFixed(2)}` : null;
     const card = subscription.default_payment_method?.card || null;
     const last4 = card?.last4 || null;

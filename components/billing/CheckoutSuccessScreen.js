@@ -7,7 +7,7 @@
  */
 export default function CheckoutSuccessScreen({
   restaurantName = "",
-  amount = "$59.00",
+  amount = "$85.00",
   last4 = "4242",
   alreadyOnboarded = false,
   NavLink = DefaultLink,
@@ -36,12 +36,12 @@ export default function CheckoutSuccessScreen({
             <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: "-0.035em", lineHeight: 1.15, marginBottom: 10 }}>You're in{restaurantName ? `, ${restaurantName}` : ""}!</div>
             <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6, marginBottom: 28 }}>
               {alreadyOnboarded
-                ? "Your founding member subscription is active again. Your kitchen's already set up — pick up right where you left off."
-                : "Your founding member subscription is active. Next, let's get your kitchen set up — it takes about ten minutes."}
+                ? "Your subscription is active again. Your kitchen's already set up — pick up right where you left off."
+                : "Your subscription is active. Next, let's get your kitchen set up — it takes about ten minutes."}
             </div>
 
             <div style={{ border: "1px solid var(--line-soft)", borderRadius: 10, overflow: "hidden", marginBottom: 28, textAlign: "left" }}>
-              <div style={row}><span style={{ fontSize: 12.5, color: "var(--muted)" }}>Plan</span><span style={{ fontSize: 13, fontWeight: 700 }}>Founding member</span></div>
+              <div style={row}><span style={{ fontSize: 12.5, color: "var(--muted)" }}>Plan</span><span style={{ fontSize: 13, fontWeight: 700 }}>Single location</span></div>
               <div style={row}><span style={{ fontSize: 12.5, color: "var(--muted)" }}>Amount charged today</span><span style={{ fontSize: 13, fontWeight: 700 }}>{amount}</span></div>
               <div style={row}><span style={{ fontSize: 12.5, color: "var(--muted)" }}>Card</span><span style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 13, color: "var(--muted)" }}>•••• {last4}</span></div>
               <div style={{ ...row, borderBottom: "none" }}><span style={{ fontSize: 12.5, color: "var(--muted)" }}>Billing</span><span style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 13, color: "var(--muted)" }}>Monthly, recurring</span></div>

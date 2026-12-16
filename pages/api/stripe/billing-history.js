@@ -45,7 +45,7 @@ export default async function handler(req, res) {
     const history = invoices.data.map((inv) => ({
       id: inv.id,
       date: new Date(inv.created * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      desc: inv.lines.data[0]?.description || 'Founding member plan',
+      desc: inv.lines.data[0]?.description || 'Single location plan',
       amount: `$${(inv.amount_paid / 100).toFixed(2)}`,
       hostedInvoiceUrl: inv.hosted_invoice_url,
       invoicePdf: inv.invoice_pdf,

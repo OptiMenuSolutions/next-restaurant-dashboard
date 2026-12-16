@@ -61,7 +61,7 @@ function friendlyCardError(stripeError) {
 
 export default function CheckoutScreen({
   mode = "update",
-  plan = { name: "Founding member plan", price: "$59" },
+  plan = { name: "Single location plan", price: "$85" },
   clientSecret,
   subscriptionId,
   onConfirmed,
@@ -199,8 +199,8 @@ export default function CheckoutScreen({
         </div>
         <div style={{ fontSize: 12.5, color: "var(--faint)", lineHeight: 1.6, marginBottom: 28 }}>
           {isSubscribe
-            ? "Locked-in founding rate for as long as you stay subscribed."
-            : "Locked-in founding rate. Your subscription continues uninterrupted — this only updates the card on file."}
+            ? "Billed monthly. No setup fee. Cancel anytime."
+            : "Your subscription continues uninterrupted — this only updates the card on file."}
         </div>
         <div style={{ height: 1, background: "var(--line-soft)", marginBottom: 20 }} />
         <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12.5, color: "var(--muted)" }}>
