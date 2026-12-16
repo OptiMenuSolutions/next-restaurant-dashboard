@@ -64,11 +64,12 @@ export default async function handler(req, res) {
       }
       case 'invoice.payment_failed': {
         const invoice = event.data.object;
-        if (invoice.subscription) {
+        const subscriptionId = invoice.subscription || invoice.parent?.subscription_details?.subscription;
+        if (subscriptionId) {
           const { error } = await supabase
             .from('restaurants')
             .update({ subscription_status: 'past_due' })
-            .eq('stripe_subscription_id', invoice.subscription);
+            .eq('stripe_subscription_id', subscriptionId);
           if (error) console.error('[stripe/webhook] Failed to mark past_due:', error.message);
         }
         break;
