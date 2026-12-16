@@ -71,7 +71,7 @@ function Ticket({ t, flipped, onFlip }) {
   );
   return (
     <div style={{ position: "relative", paddingTop: S(10), display: "flex", flexDirection: "column", minHeight: 0, scrollSnapAlign: phone ? "center" : undefined }}>
-      <span aria-hidden="true" style={{ position: "absolute", top: -2, left: "50%", marginLeft: -24, width: 48, height: S(16), borderRadius: 5, background: "#dfe5e6", zIndex: 2 }} />
+      <span aria-hidden="true" style={{ position: "absolute", top: -2, left: "50%", marginLeft: -24, width: 48, height: S(16), borderRadius: 5, background: "var(--rd-line, #dfe5e6)", zIndex: 2 }} />
       <div style={{ flex: 1, minHeight: 0, display: "flex", filter: "drop-shadow(0 0 0.6px rgba(17,24,25,0.35)) drop-shadow(0 10px 14px rgba(17,24,25,0.09))" }}>
         <article style={{ background: "var(--rd-surface, #fff)", borderTop: "4px solid " + t.line, borderRadius: "16px 16px 0 0", flex: 1, minHeight: phone ? 300 : 0, padding: "var(--ticket-pad)", display: "flex", flexDirection: "column", clipPath: ZIGZAG, overflow: "hidden" }}>
           <span style={{ fontFamily: MONO, fontSize: S(11.5), fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: t.color }}>{t.label}</span>
@@ -171,7 +171,7 @@ function Picks({ tickets, status, onRetry }) {
     : tickets.map((t, i) => <Ticket key={i} t={t} flipped={open === i} onFlip={() => setOpen(open === i ? -1 : i)} />);
   return (
     <section aria-label="Tonight’s picks" style={{ display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0 }}>
-      <div aria-hidden="true" style={{ height: S(8), borderRadius: 6, background: "#e7ecec", margin: phone ? "0 16px" : 0, flex: "none" }} />
+      <div aria-hidden="true" style={{ height: S(8), borderRadius: 6, background: "var(--rd-line-soft, #e7ecec)", margin: phone ? "0 16px" : 0, flex: "none" }} />
       {phone
         ? <div className={layout.carousel}>{list}</div>
         : <div style={{ display: "grid", gridTemplateColumns: `repeat(${list.length},minmax(0,1fr))`, gap: "var(--dash-gap)", flex: 1, minHeight: 0 }}>{list}</div>}
@@ -195,7 +195,7 @@ function OptiScore({ optiScore }) {
         <span style={{ fontSize: phone ? 28 : S(30), fontWeight: 800, letterSpacing: "-0.04em", lineHeight: 1 }}>{value ?? "—"}</span>
         <span style={{ fontSize: phone ? 12 : S(13.5), fontWeight: 700, color: phone ? "#a3adaf" : C.faint }}>/ 100</span>
       </div>
-      <div style={{ display: "flex", gap: 2, height: phone ? 7 : S(10), borderRadius: 5, overflow: "hidden", marginTop: S(9) }}>
+      <div style={{ display: value == null ? "none" : "flex", gap: 2, height: phone ? 7 : S(10), borderRadius: 5, overflow: "hidden", marginTop: S(9) }}>
         {segs.map((s, i) => <i key={i} title={s.name} style={{ flex: s.flex, background: s.color }} />)}
       </div>
     </Card>
@@ -257,34 +257,39 @@ function RecentUpdates({ updates }) {
   const cur = list[Math.min(on, list.length - 1)];
   const rest = list.filter((x) => x !== cur);
   return (
-    <Card tint style={{ padding: phone ? "16px 18px" : `${S(18)} ${S(20)}`, height: phone ? undefined : "100%" }}>
+    <Card tint style={{ padding: phone ? "16px 18px" : `${S(18)} ${S(20)}`, maxHeight: phone ? undefined : "100%", alignSelf: phone ? undefined : "start" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: S(10), marginBottom: S(10), flex: "none" }}>
         <h2 style={{ fontSize: S(17), fontWeight: 800, letterSpacing: "-0.02em" }}>Recent updates</h2>
         {updates?.unread > 0 && <span style={{ fontSize: S(12.5), fontWeight: 800, color: "#fff", background: C.accent, borderRadius: 999, padding: `${S(2)} ${S(9)}` }}>{updates.unread} new</span>}
       </div>
       {!list.length && <p style={{ fontSize: S(13.5), color: C.muted, lineHeight: 1.5 }}>{updates?.error ? "Couldn’t load recent updates." : "Nothing new. Price changes, invoices to review and dishes below target show up here."}</p>}
-      {cur && (
-        <Link href={cur.href} style={{ background: "var(--rd-surface, #fff)", border: "1px solid var(--rd-line, #e1e7e8)", borderRadius: S(12), padding: `${S(12)} ${S(14)}`, display: "flex", flexDirection: "column", color: C.text, flex: "none", maxHeight: phone ? undefined : "48%", overflowY: "auto" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: S(8) }}>
-            <span style={{ fontSize: S(11.5), fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: cur.color }}>{cur.label}</span>
-            <span style={{ fontSize: S(11.5), color: C.faint }}>{cur.ago}</span>
+      <div data-updates-body style={{ minHeight: 0, overflowY: phone ? "visible" : "auto" }}>
+        {cur && (
+          <Link href={cur.href} style={{ background: "var(--rd-surface, #fff)", border: "1px solid var(--rd-line, #e1e7e8)", borderRadius: S(12), padding: `${S(12)} ${S(14)}`, display: "flex", flexDirection: "column", color: C.text, flex: "none" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: S(8) }}>
+              <span style={{ fontSize: S(11.5), fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: cur.color }}>{cur.label}</span>
+              <span style={{ fontSize: S(11.5), color: C.faint }}>{cur.ago}</span>
+            </div>
+            <div style={{ fontSize: S(15), fontWeight: 800, lineHeight: 1.25, marginTop: S(6) }}>{cur.title}</div>
+            <div style={{ fontSize: S(12.5), color: C.muted, marginTop: S(6), lineHeight: 1.5 }}>{cur.body}</div>
+            <div style={{ paddingTop: S(4), fontSize: S(12.5), fontWeight: 700, color: C.accentDeep }}>{cur.link}</div>
+          </Link>
+        )}
+        {rest.length > 0 && (
+          <div style={{ marginTop: S(4) }}>
+            {rest.map((x, i) => (
+              <button key={x.id} type="button" onClick={event => {
+                setOn(list.indexOf(x));
+                if (!phone) event.currentTarget.closest("[data-updates-body]")?.scrollTo(0, 0);
+              }} style={{ display: "flex", alignItems: "center", gap: S(10), width: "100%", padding: `${S(7)} 0`, border: 0, borderTop: i ? "1px solid #e6ebec" : 0, background: "none", font: "inherit", textAlign: "left", cursor: "pointer" }}>
+                <span style={{ width: S(26), height: S(26), borderRadius: S(8), background: x.bg, color: x.color, display: "flex", alignItems: "center", justifyContent: "center", flex: "none", fontSize: S(12), fontWeight: 800 }}>{x.label[0]}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: S(13), fontWeight: 700, color: C.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{x.title}</span>
+                <span style={{ fontSize: S(11.5), color: C.faint, whiteSpace: "nowrap" }}>{x.ago}</span>
+              </button>
+            ))}
           </div>
-          <div style={{ fontSize: S(15), fontWeight: 800, lineHeight: 1.25, marginTop: S(6) }}>{cur.title}</div>
-          <div style={{ fontSize: S(12.5), color: C.muted, marginTop: S(6), lineHeight: 1.5 }}>{cur.body}</div>
-          <div style={{ paddingTop: S(4), fontSize: S(12.5), fontWeight: 700, color: C.accentDeep }}>{cur.link}</div>
-        </Link>
-      )}
-      {rest.length > 0 && (
-        <Scroll style={{ flex: phone ? "none" : 1, marginTop: S(4) }}>
-          {rest.map((x, i) => (
-            <button key={x.id} type="button" onClick={() => setOn(list.indexOf(x))} style={{ display: "flex", alignItems: "center", gap: S(10), width: "100%", padding: `${S(7)} 0`, border: 0, borderTop: i ? "1px solid #e6ebec" : 0, background: "none", font: "inherit", textAlign: "left", cursor: "pointer" }}>
-              <span style={{ width: S(26), height: S(26), borderRadius: S(8), background: x.bg, color: x.color, display: "flex", alignItems: "center", justifyContent: "center", flex: "none", fontSize: S(12), fontWeight: 800 }}>{x.label[0]}</span>
-              <span style={{ flex: 1, minWidth: 0, fontSize: S(13), fontWeight: 700, color: C.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{x.title}</span>
-              <span style={{ fontSize: S(11.5), color: C.faint, whiteSpace: "nowrap" }}>{x.ago}</span>
-            </button>
-          ))}
-        </Scroll>
-      )}
+        )}
+      </div>
       <Link href="/client/notifications" style={{ flex: "none", marginTop: "auto", paddingTop: S(8), fontSize: S(14), fontWeight: 700 }}>All updates →</Link>
     </Card>
   );
@@ -616,7 +621,7 @@ function PicksEarnedPhone({ value }) {
 function RunningOut({ out }) {
   const { phone, S } = useS();
   return (
-    <Card tint style={{ padding: phone ? "16px 18px" : `${S(14)} ${S(20)}`, flex: phone || !out.rows.length ? "none" : 1 }}>
+    <Card tint style={{ padding: phone ? "16px 18px" : `${S(14)} ${S(20)}`, flex: phone ? "none" : "0 1 auto" }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: S(10), marginBottom: S(4), flex: "none" }}>
         <h2 style={{ fontSize: S(17), fontWeight: 800, letterSpacing: "-0.02em" }}>Running out of time</h2>
         {!phone && <Link href="/client/ingredients" style={{ fontSize: S(13), fontWeight: 700, whiteSpace: "nowrap" }}>All ingredients →</Link>}
@@ -725,7 +730,11 @@ export default function RdDashboard({
           <div style={{ fontFamily: MONO, fontSize: u(12), fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: C.faint }}>{titleKicker}</div>
           <h1 style={{ marginTop: u(4), fontSize: u(26), fontWeight: 800, letterSpacing: "-0.03em", lineHeight: 1.1 }}>{hello} {set && <span style={{ color: C.faint }}>{set}</span>}</h1>
         </div>
-        <div className={layout.grid}>
+        <div className={layout.grid} style={
+          !earningsPending && !v.active
+            ? { gridTemplateRows: "clamp(235px, 34%, 260px) minmax(0, 1fr)" }
+            : undefined
+        }>
           {picks}
           <div className={layout.rail}>
             {score}
