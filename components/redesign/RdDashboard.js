@@ -10,7 +10,7 @@ import layout from "./RdDashboard.module.css";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { C, MONO, card, u, RdShell, RdHeader, RdPhoneHeader, RdError, serversViewHref, rdUser } from "./RdChrome";
-import { buildCalendar, defaultNight, nightTicket, newlySettled, GREEN } from "../../lib/valueDashboard";
+import { buildCalendar, defaultNight, nightTicket, newlySettled, shortDay, GREEN } from "../../lib/valueDashboard";
 import { scoreBar, tapTime } from "../../lib/rdDashboardAdapters";
 
 const AMBER = "var(--rd-amber-ink, #9a6b12)", AMBER_BG = "var(--rd-soft-amber, #fbf3e2)", GREEN_BG = "var(--rd-soft-green, #eaf3ec)";
@@ -549,12 +549,16 @@ function PicksEarnedPhone({ value }) {
   const [brk, setBrk] = useState("");
   const [month, setMonth] = useState(false);
   const freshDates = new Set(v.fresh.map((a) => a.date));
-  const week = v.active ? v.cal.cells.slice(-7) : [];
+  const cells = v.active ? v.cal.cells : [];
+  const index = cells.findIndex(cell => cell.date === v.selected);
+  const start = index < 0 ? Math.max(0, cells.length - 7) : index - index % 7;
+  const week = cells.slice(start, start + 7);
+  const range = month || !week.length ? v.cal?.range : `Week of ${shortDay(week[0].date)}`;
   const banner = v.fresh[0];
   return (
     <Card style={{ padding: "16px 16px 18px", overflow: "visible" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-        <div><h2 style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.02em" }}>What the picks earned</h2>{v.active && <div style={{ fontSize: 12, fontWeight: 600, color: C.faint, marginTop: 2 }}>{v.cal.range}</div>}</div>
+        <div><h2 style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.02em" }}>What the picks earned</h2>{v.active && <div style={{ fontSize: 12, fontWeight: 600, color: C.faint, marginTop: 2 }}>{range}</div>}</div>
         {v.active && month && <div style={{ display: "flex", gap: 6 }}>
           <button type="button" aria-label="Earlier weeks" onClick={v.prev} disabled={!v.canPrev} style={{ width: 32, height: 32, border: "1px solid #e3e9ea", borderRadius: 8, background: "#fff", color: v.canPrev ? C.body : "#c9d0d1" }}>‹</button>
           <button type="button" aria-label="Later weeks" onClick={v.next} disabled={!v.canNext} style={{ width: 32, height: 32, border: "1px solid #e3e9ea", borderRadius: 8, background: "#fff", color: v.canNext ? C.body : "#c9d0d1" }}>›</button>
