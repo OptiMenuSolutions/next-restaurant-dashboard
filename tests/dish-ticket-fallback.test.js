@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fillDishTickets, missingDishCategories, recommendationHistory } from '../lib/ai/fillDishTickets.js';
 
-const main = (name, extra = {}) => ({ name, category: 'Mains', normalCategory: true, hasRecipe: true, ...extra });
+const main = (name, extra = {}) => ({
+  name,
+  category: 'Mains',
+  price: 15,
+  normalCategory: true,
+  hasRecipe: true,
+  ...extra,
+});
 const pick = title => ({ title, type: 'margin', description: 'Original copy' });
 const day = '2026-11-28';
 const fill = (candidates, normal = [], options = {}) => fillDishTickets({
@@ -29,7 +36,9 @@ test('two mains get a Small-Plates fallback and forbidden categories stay out', 
     [['A', 'margin'], ['B', 'margin'], ['Fried Pickles', 'feature']]);
   assert.doesNotMatch(result.tickets[2].reason_selected, /inventory|margin|trending/i);
   assert.deepEqual(result.summary.steps, [
-    { step: 'rotation', eligible: 2, added: 0 }, { step: 'categories', eligible: 3, added: 1 },
+    { step: 'rotation', eligible: 2, added: 0 },
+    { step: 'recipe_free', eligible: 2, added: 0 },
+    { step: 'categories', eligible: 3, added: 1 },
   ]);
 });
 
@@ -47,14 +56,33 @@ test('a saved feature is visible to rotation, with least recent first and verifi
   assert.deepEqual(result.tickets.map(ticket => ticket.title), ['Fish', 'Pie', 'Toastie']);
 });
 
-test('all blank categories qualify; a mixed menu produces one list of missing categories', () => {
-  const menu = ['A', 'B', 'C'].map(name => main(name, { category: '  ', normalCategory: false }));
-  assert.equal(fill(menu).tickets.length, 3);
-  assert.deepEqual(missingDishCategories(menu), []);
+test('uncategorized dishes are excluded and reported for classification', () => {
+  const menu = ['A', 'B', 'C'].map(name =>
+    main(name, {
+      category: '  ',
+      normalCategory: false,
+    })
+  );
+
+  assert.equal(fill(menu).tickets.length, 0);
+
+  assert.deepEqual(
+    missingDishCategories(menu).map(dish => dish.name),
+    ['A', 'B', 'C']
+  );
+
   menu[0].category = 'Entrees';
   menu[0].normalCategory = true;
-  assert.deepEqual(fill(menu).tickets.map(ticket => ticket.title), ['A']);
-  assert.deepEqual(missingDishCategories(menu).map(dish => dish.name), ['B', 'C']);
+
+  assert.deepEqual(
+    fill(menu).tickets.map(ticket => ticket.title),
+    ['A']
+  );
+
+  assert.deepEqual(
+    missingDishCategories(menu).map(dish => dish.name),
+    ['B', 'C']
+  );
 });
 
 test('rerun supplies only a distinct candidate for an open slot', () => {
@@ -62,4 +90,33 @@ test('rerun supplies only a distinct candidate for an open slot', () => {
   const result = fill([main('C')], [pick('A')], { saved });
   assert.deepEqual(result.tickets.map(ticket => ticket.title), ['C']);
   assert.deepEqual(saved, [pick('A'), pick('B')]);
+});
+
+test('fallback returns fewer than three tickets instead of recommending unclassified or excluded items', () => {
+  const menu = [
+    main('Ribeye', {
+      category: 'Steak',
+      hasRecipe: false,
+    }),
+    main('Black Truffle Butter', {
+      category: 'Signature Butter',
+    }),
+    main('Black Garlic Cream', {
+      category: 'Finishing Sauce',
+    }),
+    main('Unknown Item', {
+      category: 'Unrecognized Category',
+    }),
+    main('Unpriced Entree', {
+      category: 'Entrees',
+      price: null,
+    }),
+  ];
+
+  const result = fill(menu);
+
+  assert.deepEqual(
+    result.tickets.map(ticket => ticket.title),
+    ['Ribeye']
+  );
 });

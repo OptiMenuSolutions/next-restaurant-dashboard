@@ -22,14 +22,22 @@ import { logAiUsage } from '../../lib/logAiUsage';
 import { loadCurrentInventory, readAllInventoryRows } from '../../lib/currentInventory';
 import { readOpenInventoryConversionIssues } from '../../lib/inventoryConversionIssues.js';
 import { fillDishTickets, recommendationHistory } from '../../lib/ai/fillDishTickets.js';
-import { FEATURE_REASON, shortenText, verifiedDishTicketCopy } from '../../lib/ai/dishTicketCopy.js';
+import {
+  isEligibleRecommendationDish,
+  validateRecommendationTickets,
+} from '../../lib/ai/recommendationEligibility.js';
+import {
+  FEATURE_REASON,
+  shortenText,
+  verifiedDishTicketCopy,
+  safeStaffTalkingPoint,
+} from '../../lib/ai/dishTicketCopy.js';
 import { loadOnDemandDishTickets } from '../../lib/ai/onDemandDishTickets.js';
 import { calculateVerifiedIngredientCost } from '../../lib/verifiedIngredientCost';
 import { requireActiveSubscription } from '../../lib/requireActiveSubscription';
 import { buildWeightedPrompt } from '../../lib/ai/prompts/weightedTonightsDish';
 import {
-  scoreRecommendationCandidates,
-  validateRecommendationConfig,
+  prepareRecommendationPool,
 } from '../../lib/ai/recommendationScoring';
 import { buildMenuOnlyPrompt } from '../../lib/ai/prompts/menuOnlyTonightsDish';
 import { sendCronAlert } from '../../lib/cronAlert';
@@ -43,36 +51,6 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY
 );
-
-const EXCLUDED_CATEGORY_KEYWORDS = [
-  'appetizer', 'starter', 'small plate', 'shareables', 'snack',
-  'dessert', 'sweet', 'cake', 'ice cream', 'treat', 'pastr',
-  'drink', 'beverage', 'cocktail', 'beer', 'wine', 'soda', 'juice',
-  'side', 'add on', 'add-on', 'extra',
-  'soup', 'salad',
-  'kids', 'children',
-  'menu', 'uncategorized',
-];
-
-function isEntreeCategory(category) {
-  if (!category?.trim()) return false;
-  const lower = category.toLowerCase();
-  return !EXCLUDED_CATEGORY_KEYWORDS.some(kw => lower.includes(kw));
-}
-
-function isEligibleRecommendationDish(item) {
-  if (!isEntreeCategory(item.category)) return false;
-
-  const name = String(item.name || '').toLowerCase().trim();
-
-  // Exclude kids' dishes even when their category is mislabeled.
-  const kidsDishPattern =
-    /\b(?:kids?|kiddie|children'?s|child'?s|junior|little ones)\b/i;
-
-  if (kidsDishPattern.test(name)) return false;
-
-  return true;
-}
 
 // ─── Expiring ingredients: same source as the dashboard Waste Risk panel ─────
 // This used to be its own calculation (latest delivery only, six months of
@@ -142,8 +120,13 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
       .eq('restaurant_id', restaurantId)
       .is('archived_at', null);
 
-  const [menuResult, salesResult, legacyExpiringIngredients] = await Promise.all([
-    activeMenu().not('price', 'is', null).limit(200),
+  const [menuItems, salesResult, legacyExpiringIngredients] = await Promise.all([
+    readAllInventoryRows(
+      () => activeMenu()
+        .not('price', 'is', null)
+        .order('id', { ascending: true }),
+      'active recommendation menu'
+    ),
 
     supabase
       .from('pos_sales')
@@ -156,8 +139,6 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
     projectedBatches === null ? getExpiringIngredients(restaurantId) : null,
   ]);
 
-  if (menuResult.error) throw menuResult.error;
-  const menuItems = menuResult.data || [];
   const sales = salesResult.data || [];
   const expiringIngredients = projectedBatches === null
     ? legacyExpiringIngredients : nameProjectedWasteBatches(projectedBatches, menuItems);
@@ -359,26 +340,24 @@ export async function generateForRestaurant(
   const usableExpiringIngredients = expiringIngredients.filter(hasUsableWasteDate);
 
   // Keep dish-level inventory context consistent with the filtered list.
-  const safeEnriched = enriched.filter(item => item.hasRecipe).map(item => ({
+  const eligibleMenu = enriched.map(item => ({
     ...item,
-    expiringIngredients: (item.expiringIngredients || []).filter(hasUsableWasteDate),
+    expiringIngredients: (
+      item.expiringIngredients || []
+    ).filter(hasUsableWasteDate),
   }));
 
-  // Production and Recommendation Lab share the same scoring engine.
-  // Only admin dry runs may override the default scoring configuration.
-
-  const scoring = scoreRecommendationCandidates(
+  const {
+    menuOnly: menuOnlyLabMode,
     safeEnriched,
-    validateRecommendationConfig(
-      dryRun && diagnostics !== null ? scoringConfig || {} : {}
-    )
+    scoring,
+    candidates: labCandidates,
+  } = prepareRecommendationPool(
+    eligibleMenu,
+    dryRun && diagnostics !== null
+      ? scoringConfig || {}
+      : {}
   );
-
-  const menuOnlyLabMode = scoring.candidates.every(item =>
-    item.recommendationScoring.totalScore === null
-  );
-
-  const labCandidates = scoring.shortlist;
 
   if (scoring && diagnostics) {
     diagnostics.scoring = {
@@ -386,7 +365,7 @@ export async function generateForRestaurant(
       fullMenuEvaluated: menuOnlyLabMode,
       config: scoring.config,
       totalCandidates: scoring.candidates.length,
-      shortlist: scoring.shortlist.map(item => ({
+      shortlist: labCandidates.map(item => ({
         name: item.name,
         category: item.category,
         scores: item.recommendationScoring.scores,
@@ -784,27 +763,11 @@ export async function generateForRestaurant(
       shortenText(safeDescription, 30, 200) ||
       `${menuItem.name} is available tonight.`;
 
-    const hasUsefulDescription =
-      rec.description.toLowerCase().trim() !==
-      menuItem.name.toLowerCase().trim();
-
-    const fallbackTalkingPoint = hasUsefulDescription
-      ? `If you're looking for something tonight, I'd suggest the ${menuItem.name}. ${rec.description}`
-      : `If you're deciding what to order, I'd suggest the ${menuItem.name}.`;
-
-    const genericTalkingPoint =
-      /^(?:i(?:'d| would) recommend|if you(?:'re| are) considering|it(?:'s| is) worth a look)/i
-        .test(safeTalkingPoint);
-
-    rec.talking_point =
-      shortenText(
-        safeTalkingPoint && !genericTalkingPoint
-          ? safeTalkingPoint
-          : fallbackTalkingPoint,
-        38,
-        240
-      ) ||
-      `I'd suggest the ${menuItem.name} tonight.`;
+    rec.talking_point = safeStaffTalkingPoint(
+      safeTalkingPoint,
+      menuItem.name,
+      verifiedDishTicketCopy(menuItem).talking_point
+    );
 
     return rec;
   };
@@ -1234,7 +1197,6 @@ export async function generateForRestaurant(
   const selectedNames = new Set();
   const rejectedNames = new Set();
   let usedFallback = false;
-  const fallbackCopy = new Map();
 
   for (const rec of recommendations) {
     const key = String(rec.title || '').toLowerCase().trim();
@@ -1456,7 +1418,6 @@ export async function generateForRestaurant(
       }
 
       validRecommendations.push(fallback);
-      fallbackCopy.set(item.name.toLowerCase().trim(), verifiedDishTicketCopy(item));
       selectedNames.add(item.name.toLowerCase().trim());
       usedFallback = true;
 
@@ -1758,25 +1719,86 @@ Return ONLY valid JSON in this format:
   }
 
   
-  const savedTitles = new Set(saved.map(ticket => ticket.title.trim().toLowerCase()));
-  const openSlots = 3 - saved.length;
-  const normalCount = validRecommendations.filter(ticket =>
-    !savedTitles.has(ticket.title.trim().toLowerCase())
-  ).length;
+  const reservedTitles = saved.map(ticket => ticket.title);
+  const openSlots = Math.max(0, 3 - saved.length);
 
-  if (!loadFallbackMenu && normalCount < openSlots) {
-    throw new Error('Could not load the restaurant menu for recommendation fallback.');
+  const normalValidation = validateRecommendationTickets(
+    validRecommendations,
+    menuItems || [],
+    {
+      primaryOnly: true,
+      reservedTitles,
+    }
+  );
+
+  for (const rejected of normalValidation.rejected) {
+    recordDiagnostic(
+      'eligibility',
+      'rejected',
+      rejected.reason,
+      rejected.title
+    );
   }
 
-  const fallback = normalCount < openSlots ? await loadFallbackMenu() : { menu: [], candidates: [] };
+  const validatedNormal = normalValidation.accepted;
+  const normalCount = validatedNormal.length;
+  const needsFallback = normalCount < openSlots;
+
+  if (!loadFallbackMenu && needsFallback) {
+    throw new Error(
+      'Could not load the restaurant menu for recommendation fallback.'
+    );
+  }
+
+  const fallback = needsFallback
+    ? await loadFallbackMenu()
+    : { menu: [], candidates: [] };
+
   const { tickets, summary } = fillDishTickets({
-    saved, normal: validRecommendations, ...fallback, history, day: currentDate,
+    saved,
+    normal: validatedNormal,
+    ...fallback,
+    history,
+    day: currentDate,
     scoringConfig: scoring.config,
   });
-  let recommendationsWithWasteInput = [...saved, ...tickets.map((ticket, index) => ({
-    ...ticket, ...fallbackCopy.get(ticket.title.trim().toLowerCase()),
-    priority: saved.length + index + 1, waste_input: wasteInput,
-  }))];
+
+  const validationMenu = needsFallback
+    ? fallback.menu
+    : menuItems || [];
+
+  const finalValidation = validateRecommendationTickets(
+    tickets,
+    validationMenu,
+    { reservedTitles }
+  );
+
+  for (const rejected of finalValidation.rejected) {
+    recordDiagnostic(
+      'final_eligibility',
+      'rejected',
+      rejected.reason,
+      rejected.title
+    );
+  }
+
+  summary.eligibility_rejections = [
+    ...normalValidation.rejected,
+    ...finalValidation.rejected,
+  ];
+
+  let recommendationsWithWasteInput = [
+    ...saved,
+    ...finalValidation.accepted.map((ticket, index) => ({
+    ...ticket,
+    talking_point: safeStaffTalkingPoint(
+      ticket.talking_point,
+      ticket.title
+    ),
+    priority: saved.length + index + 1,
+      waste_input: wasteInput,
+    })),
+  ];
   if (diagnostics) diagnostics.relaxations = summary.steps;
   let savedNewTickets = 0;
   let adminOutcome = null;

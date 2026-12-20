@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadOnDemandDishTickets } from '../lib/ai/onDemandDishTickets.js';
-import { FEATURE_REASON, verifiedDishTicketCopy } from '../lib/ai/dishTicketCopy.js';
+import {
+  FEATURE_REASON,
+  verifiedDishTicketCopy,
+  safeStaffTalkingPoint,
+} from '../lib/ai/dishTicketCopy.js';
 import { buildMenuOnlyPrompt } from '../lib/ai/prompts/menuOnlyTonightsDish.js';
 import { fillDishTickets } from '../lib/ai/fillDishTickets.js';
 
@@ -51,7 +55,13 @@ test('Location Test Kitchen can fill three feature tickets without recipes', () 
   });
   assert.deepEqual(tickets.map(ticket => ticket.title), ['Crispy Fish Filets', 'House Salad', 'Tomato Soup']);
   assert.ok(tickets.every(ticket => ticket.type === 'feature' && ticket.relaxation_step === 'recipe_free'));
-  assert.deepEqual(summary.steps.at(-1), { step: 'recipe_free', eligible: 3, added: 3 });
+  assert.deepEqual(
+    summary.steps.filter(step => step.step === 'recipe_free'),
+    [
+      { step: 'recipe_free', eligible: 1, added: 1 },
+      { step: 'recipe_free', eligible: 3, added: 2 },
+    ]
+  );
   assert.equal(tickets[0].description, 'Crispy fish served with lemon.');
   assert.equal(tickets[0].talking_point, tickets[0].description);
   assert.equal(tickets[0].reason_selected, FEATURE_REASON);
@@ -109,4 +119,100 @@ test('the cron reports fewer than three saved tickets as a partial job', async (
   const job = JOB_BY_KEY.get('generate-recommendations');
   assert.equal(job.problems(result), 2);
   assert.deepEqual(job.details(result), ['Location Test Kitchen saved 0 of 3 tickets', 'Two dishes saved 2 of 3 tickets']);
+});
+
+test('Cellar & Flame never recommends components instead of main dishes', () => {
+  const candidates = [
+    {
+      name: 'Béarnaise Butter',
+      category: 'Signature Butter',
+      price: 5,
+    },
+    {
+      name: 'Black Garlic Cream',
+      category: 'Finishing Sauce',
+      price: 3,
+    },
+    {
+      name: 'Black Truffle Butter',
+      category: 'Signature Butter',
+      price: 5,
+    },
+    {
+      name: 'Colossal Shrimp',
+      category: 'Surf Enhancement',
+      price: 15,
+    },
+    {
+      name: 'Filet Mignon - 6 oz',
+      category: 'Steak',
+      price: 56,
+    },
+    {
+      name: 'Ribeye',
+      category: 'Steak',
+      price: 74,
+    },
+    {
+      name: 'Wood-Fired Salmon',
+      category: 'Entrée',
+      price: 42,
+    },
+  ].map(item => ({
+    ...item,
+    hasRecipe: false,
+    normalCategory: true,
+  }));
+
+  const { tickets } = fillDishTickets({
+    saved: [],
+    normal: [],
+    candidates,
+    menu: candidates,
+    history: [],
+    day: '2026-12-20',
+  });
+
+  assert.equal(tickets.length, 3);
+
+  assert.deepEqual(
+    tickets.map(ticket => ticket.title).sort(),
+    [
+      'Filet Mignon - 6 oz',
+      'Ribeye',
+      'Wood-Fired Salmon',
+    ].sort()
+  );
+
+  assert.ok(
+    tickets.every(ticket => ticket.type === 'feature')
+  );
+});
+
+test('staff talking points remain short and avoid incomplete phrases', () => {
+  const name = 'Chicken Roulade';
+
+  const complete =
+    'The Chicken Roulade is stuffed with cream cheese, spinach, and artichokes.';
+
+  assert.equal(
+    safeStaffTalkingPoint(complete, name),
+    complete
+  );
+
+  const incomplete =
+    'Stuffed with cream cheese, spinach, and artichokes, served with roasted potatoes and fresh.';
+
+  assert.equal(
+    safeStaffTalkingPoint(incomplete, name),
+    "I'd suggest the Chicken Roulade tonight."
+  );
+
+  const longPoint =
+    'If you are looking for something particularly satisfying tonight, I would definitely suggest trying our excellent chicken roulade with spinach and artichokes.';
+
+  assert.equal(
+    safeStaffTalkingPoint(longPoint, name),
+    "I'd suggest the Chicken Roulade tonight."
+  );
 });
