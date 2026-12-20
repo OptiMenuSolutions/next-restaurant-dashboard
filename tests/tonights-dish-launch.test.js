@@ -216,3 +216,40 @@ test('staff talking points remain short and avoid incomplete phrases', () => {
     "I'd suggest the Chicken Roulade tonight."
   );
 });
+
+test('projection details never enter staff-facing ticket copy', () => {
+  const unsafe = [
+    'We are projected to sell 25 portions tonight.',
+    'Our forecast predicts strong demand tonight.',
+    'Expected sales are higher for this dish.',
+    'We expect to sell 30 portions tonight.',
+  ];
+
+  for (const sentence of unsafe) {
+    assert.equal(
+      safeStaffTalkingPoint(
+        sentence,
+        'Salmon',
+        'The salmon is served with roasted vegetables.'
+      ),
+      'The salmon is served with roasted vegetables.'
+    );
+  }
+
+  const copy = verifiedDishTicketCopy({
+    name: 'Salmon',
+    description:
+      'Projected demand is 25 portions tonight. ' +
+      'The salmon is served with roasted vegetables.',
+  });
+
+  assert.equal(
+    copy.description,
+    'The salmon is served with roasted vegetables.'
+  );
+
+  assert.equal(
+    copy.talking_point,
+    'The salmon is served with roasted vegetables.'
+  );
+});

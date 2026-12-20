@@ -120,3 +120,73 @@ test('fallback returns fewer than three tickets instead of recommending unclassi
     ['Ribeye']
   );
 });
+
+test('fallback prioritizes projected demand over historical sales', () => {
+  const menu = [
+    main('Filet Mignon', {
+      demandSource: 'projection',
+      projectedUnits: 4,
+      qty7d: 200,
+    }),
+    main('Ribeye', {
+      demandSource: 'projection',
+      projectedUnits: 25,
+      qty7d: 10,
+    }),
+    main('Wood-Fired Salmon', {
+      demandSource: 'projection',
+      projectedUnits: null,
+      qty7d: 500,
+    }),
+  ];
+
+  const result = fill(menu, [], {
+    saved: [pick('Existing A'), pick('Existing B')],
+  });
+
+  assert.deepEqual(
+    result.tickets.map(ticket => ticket.title),
+    ['Ribeye']
+  );
+
+  assert.equal(result.tickets[0].type, 'feature');
+});
+
+test('recipe-free fallback respects projections and rotation', () => {
+  const menu = [
+    main('Filet Mignon', {
+      hasRecipe: false,
+      demandSource: 'projection',
+      projectedUnits: 4,
+      qty7d: 200,
+    }),
+    main('Ribeye', {
+      hasRecipe: false,
+      demandSource: 'projection',
+      projectedUnits: 25,
+      qty7d: 10,
+    }),
+  ];
+
+  const options = {
+    saved: [pick('Existing A'), pick('Existing B')],
+  };
+
+  assert.deepEqual(
+    fill(menu, [], options).tickets.map(ticket => ticket.title),
+    ['Ribeye']
+  );
+
+  assert.deepEqual(
+    fill(menu, [], {
+      ...options,
+      history: [
+        {
+          title: 'Ribeye',
+          date: '2026-11-27',
+        },
+      ],
+    }).tickets.map(ticket => ticket.title),
+    ['Filet Mignon']
+  );
+});

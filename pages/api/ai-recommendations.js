@@ -31,6 +31,7 @@ import {
   shortenText,
   verifiedDishTicketCopy,
   safeStaffTalkingPoint,
+  hasInternalDemandClaim,
 } from '../../lib/ai/dishTicketCopy.js';
 import { loadOnDemandDishTickets } from '../../lib/ai/onDemandDishTickets.js';
 import { calculateVerifiedIngredientCost } from '../../lib/verifiedIngredientCost';
@@ -44,6 +45,12 @@ import { sendCronAlert } from '../../lib/cronAlert';
 import {
   collectRecommendationWasteEvidence, hasUsableWasteDate, nameProjectedWasteBatches, readRecommendationWaste,
 } from '../../lib/ai/recommendationWaste';
+import {
+  readRecommendationDemand,
+  applyRecommendationDemand,
+  getRecommendationDemandUnits,
+  hasPositiveRecommendationDemand,
+} from '../../lib/ai/recommendationDemand.js';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -85,7 +92,11 @@ async function getExpiringIngredients(restaurantId) {
 }
 
 // ─── Load restaurant context ──────────────────────────────────────────────────
-async function loadRestaurantContext(restaurantId, projectedBatches) {
+async function loadRestaurantContext(
+  restaurantId,
+  projectedBatches,
+  demand
+) {
   const fourteenDaysAgo = new Date();
   fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
   const fourteenDaysAgoStr = fourteenDaysAgo.toISOString().split('T')[0];
@@ -233,6 +244,7 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
     const qty7d = posKey ? salesLast7[posKey] : null;
 
     return {
+      id: item.id,
       name: item.name,
       description: String(item.description || '').trim(),
       price,
@@ -245,21 +257,54 @@ async function loadRestaurantContext(restaurantId, projectedBatches) {
     };
   }).filter(Boolean);
 
-  const enriched = enrich(menuItems.filter(isEligibleRecommendationDish));
+  const eligibleItems = enrich(
+    menuItems.filter(isEligibleRecommendationDish)
+  );
+
+  const hasEligibleForecast = eligibleItems.some(
+    item => demand.byMenuItem.has(item.id)
+  );
+
+  const effectiveDemand =
+    demand.input.mode === 'projection' &&
+    !hasEligibleForecast
+      ? {
+          input: {
+            mode: 'legacy',
+            reason: 'no_eligible_projected_dishes',
+          },
+          byMenuItem: new Map(),
+        }
+      : demand;
+
+  const enriched = applyRecommendationDemand(
+    eligibleItems,
+    effectiveDemand
+  );
   const loadFallbackMenu = async () => {
     const menu = await readAllInventoryRows(
       () => activeMenu().order('id', { ascending: true }),
       'active dishes for recommendation fallback'
     );
-    const candidates = enrich(menu, true).map(item => ({
+    const candidates = applyRecommendationDemand(
+      enrich(menu, true),
+      effectiveDemand
+    ).map(item => ({
       ...item,
       normalCategory: isEligibleRecommendationDish(item),
-      expiringIngredients: item.expiringIngredients.filter(hasUsableWasteDate),
+      expiringIngredients:
+        item.expiringIngredients.filter(hasUsableWasteDate),
     }));
     return { menu, candidates };
   };
 
-  return { enriched, expiringIngredients, menuItems, loadFallbackMenu };
+  return {
+    enriched,
+    expiringIngredients,
+    menuItems,
+    loadFallbackMenu,
+    demandInput: effectiveDemand.input,
+  };
 }
 
 // ─── Fetch recent recommendation history ──────────────────────────────────────
@@ -320,6 +365,14 @@ export async function generateForRestaurant(
     .map(issue => issue.ingredient_id));
   const actualWaste = await readRecommendationWaste(supabase, restaurantId, currentDate, observedAt, { incomplete });
   const { input: wasteInput, batches: projectedBatches } = actualWaste;
+  const actualDemand = await readRecommendationDemand(
+    supabase,
+    restaurantId,
+    currentDate,
+    observedAt
+  );
+
+  let demandInput = actualDemand.input;
   let enriched = [];
   let expiringIngredients = [];
   let menuItems = null;
@@ -327,8 +380,21 @@ export async function generateForRestaurant(
   let history = [];
 
   try {
-    [{ enriched, expiringIngredients, menuItems, loadFallbackMenu }, history] = await Promise.all([
-      loadRestaurantContext(restaurantId, projectedBatches),
+    [
+      {
+        enriched,
+        expiringIngredients,
+        menuItems,
+        loadFallbackMenu,
+        demandInput,
+      },
+      history,
+    ] = await Promise.all([
+      loadRestaurantContext(
+        restaurantId,
+        projectedBatches,
+        actualDemand
+      ),
       getRecentHistory(restaurantId, currentDate),
     ]);
   } catch (ctxErr) {
@@ -378,6 +444,8 @@ export async function generateForRestaurant(
         margin: item.margin,
         marginDollars: item.marginDollars,
         qty7d: item.qty7d,
+        projectedUnits: item.projectedUnits ?? null,
+        demandSource: item.demandSource ?? null,
         expiringIngredients: (item.expiringIngredients || []).map(ingredient => ({
           name: ingredient.name,
           daysLeft: ingredient.daysLeft,
@@ -404,6 +472,12 @@ export async function generateForRestaurant(
         Number.isFinite(item.qty7d) && item.qty7d > 0
       ).length,
       recentRecommendations: history.length,
+      dishesWithProjectedDemand: safeEnriched.filter(
+        item =>
+          item.demandSource === 'projection' &&
+          Number.isFinite(item.projectedUnits)
+      ).length,
+      demandInput,
       wasteInput,
     };
   }
@@ -694,10 +768,26 @@ export async function generateForRestaurant(
       );
     }
 
-    if (rec.type === 'trending' && Number.isFinite(menuItem.qty7d)) {
-      sentences.push(
-        `Matched POS sales over the last 7 days: ${menuItem.qty7d} units.`
-      );
+    if (
+      rec.type === 'trending' &&
+      hasPositiveRecommendationDemand(menuItem)
+    ) {
+      const demandUnits =
+        getRecommendationDemandUnits(menuItem);
+
+      if (menuItem.demandSource === 'projection') {
+        const rounded = Number(demandUnits.toFixed(2));
+
+        sentences.push(
+          `Projected demand for tonight: ${
+            rounded === 0 ? 'under 0.01' : rounded
+          } portions. This is a forecast, not actual sales.`
+        );
+      } else {
+        sentences.push(
+          `Matched POS sales over the last 7 days: ${demandUnits} units.`
+        );
+      }
     }
 
     if (recentAppearance && urgentIngredients.length > 0) {
@@ -745,7 +835,8 @@ export async function generateForRestaurant(
         .map(sentence => sentence.trim())
         .filter(sentence =>
           sentence &&
-          !unsupportedStaffClaims.test(sentence)
+          !unsupportedStaffClaims.test(sentence) &&
+          !hasInternalDemandClaim(sentence)
         )
         .join(' ')
         .trim();
@@ -818,12 +909,15 @@ export async function generateForRestaurant(
 
     if (
       rec.type === 'trending' &&
-      (!Number.isFinite(menuItem.qty7d) || menuItem.qty7d <= 0)
+      !hasPositiveRecommendationDemand(menuItem)
     ) {
       console.warn(
-        `[ai-recommendations] Rejected trending recommendation without matched POS sales: ${rec.title}`
+        `[ai-recommendations] Rejected demand recommendation without verified demand evidence: ${rec.title}`
       );
-      return reject('No matched recent POS sales for this dish');
+
+      return reject(
+        'No verified positive demand evidence for this dish'
+      );
     }
 
     if (![
@@ -1385,8 +1479,7 @@ export async function generateForRestaurant(
         Number.isFinite(item.marginDollars);
 
       const hasSales =
-        Number.isFinite(item.qty7d) &&
-        item.qty7d > 0;
+        hasPositiveRecommendationDemand(item);
 
       const type = menuOnlyLabMode
         ? 'feature'
@@ -1795,8 +1888,9 @@ Return ONLY valid JSON in this format:
       ticket.talking_point,
       ticket.title
     ),
-    priority: saved.length + index + 1,
+      priority: saved.length + index + 1,
       waste_input: wasteInput,
+      demand_input: demandInput,
     })),
   ];
   if (diagnostics) diagnostics.relaxations = summary.steps;
@@ -1818,7 +1912,11 @@ Return ONLY valid JSON in this format:
     const args = {
       target: restaurantId, day: currentDate,
       candidates: recommendationsWithWasteInput.slice(saved.length),
-      summary: { ...summary, observed_at: observedAt },
+      summary: {
+        ...summary,
+        observed_at: observedAt,
+        demand_input: demandInput,
+      },
       evidence: shadow,
     };
     const { data, error } = replaceBeforeTapBy

@@ -10,7 +10,7 @@ import { DEFAULT_RECOMMENDATION_CONFIG } from '../../lib/ai/recommendationScorin
 const TYPE_LABELS = {
   inventory: 'INVENTORY',
   margin: 'MARGIN',
-  trending: 'SALES',
+  trending: 'DEMAND',
   feature: 'MENU FEATURE',
 };
 
@@ -19,7 +19,7 @@ const RANK_LABELS = ['PUSH TONIGHT', 'RECOMMEND', 'MENTION'];
 const WEIGHT_ROWS = [
   ['inventoryWeight', 'Inventory urgency', 'Use up stock before it spoils', 'var(--w-inv)'],
   ['profitabilityWeight', 'Profitability', 'Verified plate margin', 'var(--w-pro)'],
-  ['salesWeight', 'Customer demand', 'Recent POS sales trend', 'var(--w-dem)'],
+  ['salesWeight', 'Customer demand', 'Projected demand or recent POS sales', 'var(--w-dem)'],
 ];
 
 const SIGNALS = [
@@ -140,8 +140,12 @@ function evidenceChips(item) {
   if (Number.isFinite(item.margin)) {
     chips.push(`${Math.round(item.margin)}% MARGIN`);
   }
-  if (Number.isFinite(item.qty7d)) {
-    chips.push(`${item.qty7d} SOLD / 7D`);
+  if (item.demandSource === 'projection') {
+    if (Number.isFinite(item.projectedUnits)) {
+      chips.push(`${fmt(item.projectedUnits)} PROJECTED / TONIGHT`);
+    }
+  } else if (Number.isFinite(item.qty7d)) {
+    chips.push(`${fmt(item.qty7d)} SOLD / 7D`);
   }
   return chips;
 }
@@ -298,6 +302,18 @@ function RecommendationLab() {
   // only come back from a run, so they fill in after the first test.
   const lastRunHere = results.find(result => result.restaurantId === restaurantId);
   const context = lastRunHere?.diagnostics?.context || null;
+  const demandInput = context?.demandInput;
+  const projectionMode = demandInput?.mode === 'projection';
+
+  const demandLabel = !context
+    ? 'After first run'
+    : !demandInput
+      ? 'Not recorded'
+      : projectionMode
+        ? 'Tonight’s projection'
+        : context.dishesWithMatchedSales > 0
+          ? 'Recent POS sales'
+          : 'No demand data';
   const scoringMode = lastRunHere?.diagnostics?.scoring?.mode || null;
   const coverage = context?.eligibleMenuItems > 0
     ? Math.round((context.verifiedMarginItems / context.eligibleMenuItems) * 100)
@@ -308,10 +324,38 @@ function RecommendationLab() {
     ['Ingredients', fmt(selectedRestaurant.ingredient_count), selectedRestaurant.ingredient_count > 0 ? 'green' : 'red'],
     ['Invoices · newest', `${fmt(selectedRestaurant.invoice_count)} · ${ago(selectedRestaurant.last_invoice_at)}`, selectedRestaurant.invoice_count > 0 ? 'green' : 'amber'],
     ['Ingredients expiring soon', context ? fmt(context.expiringIngredients) : 'After first run', !context ? 'gray' : context.expiringIngredients > 0 ? 'amber' : 'green'],
-    ['Dishes matched to POS sales', context ? `${fmt(context.dishesWithMatchedSales)} / ${fmt(context.eligibleMenuItems)}` : 'After first run', !context ? 'gray' : context.dishesWithMatchedSales > 0 ? 'green' : 'amber'],
+    [
+      'Demand input',
+      demandLabel,
+      !context ? 'gray' : projectionMode ? 'green' : 'amber',
+    ],
+    [
+      projectionMode
+        ? 'Dishes with projected demand'
+        : 'Dishes matched to POS sales',
+      context
+        ? `${fmt(
+            projectionMode
+              ? context.dishesWithProjectedDemand
+              : context.dishesWithMatchedSales
+          )} / ${fmt(context.eligibleMenuItems)}`
+        : 'After first run',
+      !context
+        ? 'gray'
+        : (
+            projectionMode
+              ? context.dishesWithProjectedDemand
+              : context.dishesWithMatchedSales
+          ) > 0
+          ? 'green'
+          : 'amber',
+    ],
   ] : [];
 
   const diag = latest?.diagnostics || {};
+  const runDemandInput = diag.context?.demandInput;
+  const runUsesProjection =
+    runDemandInput?.mode === 'projection';
   const menuOnly = diag.scoring?.mode === 'menu-only';
   const shortlist = diag.scoring?.shortlist || [];
   const shortlistByName = new Map(shortlist.map(item => [nameKey(item.name), item]));
@@ -499,7 +543,7 @@ function RecommendationLab() {
                     {scoringMode === 'menu-only' ? (
                       <>
                         <Chip bg="var(--amber-tint)" fg="var(--amber)">MENU ONLY</Chip>
-                        Not enough sales or cost data to score, so Claude sees the full menu.
+                        Not enough verified operational evidence for weighted scoring, so Claude sees the full eligible menu.
                       </>
                     ) : (
                       <>
@@ -679,6 +723,41 @@ function RecommendationLab() {
               )}
               style={isPhone ? { border: 0, padding: 0 } : { gap: 14 }}
             >
+              {runDemandInput && (
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  fontSize: 12.5,
+                  color: 'var(--muted)',
+                }}>
+                  <Chip
+                    bg={runUsesProjection
+                      ? 'var(--green-tint)'
+                      : 'var(--amber-tint)'}
+                    fg={runUsesProjection
+                      ? 'var(--green)'
+                      : 'var(--amber)'}
+                  >
+                    {runUsesProjection
+                      ? 'PROJECTED DEMAND'
+                      : 'PROJECTION FALLBACK'}
+                  </Chip>
+
+                  {runUsesProjection
+                    ? `Demand input: forecast for ${latest.date}.`
+                    : diag.context?.dishesWithMatchedSales > 0
+                      ? 'Demand input: recent POS sales.'
+                      : 'No verified demand data available.'}
+
+                  {!runUsesProjection && runDemandInput.reason && (
+                    <span>
+                      Reason: {String(runDemandInput.reason).replaceAll('_', ' ')}
+                    </span>
+                  )}
+                </div>
+              )}
               {latest.count < 3 && (
                 <div style={{ padding: '10px 12px', background: 'var(--amber-tint)', color: 'var(--amber)', borderRadius: 8, fontSize: 12.5 }}>
                   Only {latest.count} of 3 picks came back. The shortlist and checks below show why.
@@ -699,7 +778,11 @@ function RecommendationLab() {
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.12em' }}>
                         <span style={{ fontWeight: 600, color: '#03808f' }}>{RANK_LABELS[index] || `PICK ${index + 1}`}</span>
                         <span style={{ color: 'var(--ink-soft, #5a6669)' }}>
-                          {TYPE_LABELS[rec.type] || rec.type?.toUpperCase()}
+                          {rec.type === 'trending'
+                            ? runUsesProjection
+                              ? 'PROJECTED DEMAND'
+                              : 'RECENT SALES'
+                            : TYPE_LABELS[rec.type] || rec.type?.toUpperCase()}
                           {Number.isFinite(total) ? ` · ${total.toFixed(1)}` : ''}
                         </span>
                       </div>

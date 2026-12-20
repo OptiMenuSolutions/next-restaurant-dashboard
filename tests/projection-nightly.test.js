@@ -611,3 +611,285 @@ test('a continuation skips successful reads saved by the previous delivery', asy
   );
   assert.equal(reads, 0);
 });
+
+test('Shift4 defers long rate-limit waits without retrying prematurely', async () => {
+  let calls = 0;
+
+  const reader = createShift4ProjectionReader({
+    clientId: 'test',
+    clientSecret: 'test',
+    apiBase: 'https://example.test',
+    request: async () => {
+      calls++;
+
+      return {
+        ok: false,
+        status: 429,
+        headers: {
+          get: name =>
+            name.toLowerCase() === 'retry-after'
+              ? '3600'
+              : null,
+        },
+        json: async () => ({
+          message: 'Too Many Requests',
+        }),
+      };
+    },
+  });
+
+  await assert.rejects(
+    () => reader(
+      { shift4_location_id: 1 },
+      { from: '2026-11-22', to: '2026-11-23' }
+    ),
+    {
+      status: 429,
+      retryAfterMs: 3600000,
+    }
+  );
+
+  assert.equal(calls, 1);
+});
+
+test('Shift4 does not repeatedly retry a rate limit without Retry-After', async () => {
+  let calls = 0;
+
+  const reader = createShift4ProjectionReader({
+    clientId: 'test',
+    clientSecret: 'test',
+    apiBase: 'https://example.test',
+    request: async () => {
+      calls++;
+
+      return {
+        ok: false,
+        status: 429,
+        headers: {
+          get: () => null,
+        },
+        json: async () => ({
+          message: 'Too Many Requests',
+        }),
+      };
+    },
+  });
+
+  await assert.rejects(
+    () => reader(
+      { shift4_location_id: 1 },
+      { from: '2026-11-22', to: '2026-11-23' }
+    ),
+    {
+      status: 429,
+      retryAfterMs: null,
+    }
+  );
+
+  assert.equal(calls, 1);
+});
+
+test('projection source preserves the provider rate-limit delay', async () => {
+  const f = sourceFixture(
+    'America/New_York',
+    Object.assign(new Error('Rate limited'), {
+      status: 429,
+      retryAfterMs: 3600000,
+    })
+  );
+
+  await assert.rejects(
+    () => f.reader(context()),
+    {
+      code: 'PROJECTION_SOURCE_UNAVAILABLE',
+      kind: 'source',
+      status: 429,
+      retryAfterMs: 3600000,
+    }
+  );
+});
+
+test('historical backfill pauses at the rate-limited date and preserves completed work', async () => {
+  const f = workerFixture();
+  const original = f.db.rpc;
+  const checkpoints = [];
+  let reads = 0;
+
+  f.db.rpc = async (name, args) => {
+    const reply = await original(name, args);
+
+    if (name === 'projection_claim') {
+      reply.data.job.job_kind = 'backfill';
+    }
+
+    if (name === 'projection_work') {
+      reply.data.dates = [
+        {
+          covered: true,
+          business_date: '2026-11-19',
+          generation: 1,
+        },
+        {
+          covered: true,
+          business_date: '2026-11-20',
+          generation: 1,
+        },
+        {
+          covered: true,
+          business_date: '2026-11-21',
+          generation: 1,
+        },
+      ];
+
+      reply.data.backfill = {
+        backfill_from: '2026-11-19',
+        backfill_until: '2026-11-21',
+        phase: 'observe',
+      };
+    }
+
+    if (name === 'projection_checkpoint') {
+      checkpoints.push(args);
+    }
+
+    return reply;
+  };
+
+  f.deps.ingestProjectionNight = async () => {
+    reads++;
+
+    if (reads === 2) {
+      throw Object.assign(new Error('Rate limited'), {
+        code: 'PROJECTION_SOURCE_UNAVAILABLE',
+        kind: 'source',
+        status: 429,
+        retryAfterMs: 3600000,
+      });
+    }
+
+    return {};
+  };
+
+  const r = await processProjectionJob(
+    f.db,
+    { job_id: ID },
+    null,
+    f.deps
+  );
+
+  assert.equal(r.again, true);
+  assert.equal(r.retry_at, '2026-11-22T11:00:00.000Z');
+  assert.equal(reads, 2);
+
+  const saved = checkpoints.at(-1);
+
+  assert.equal(
+    Object.hasOwn(saved.work_state.source_done, '2026-11-19'),
+    true
+  );
+
+  assert.equal(
+    Object.hasOwn(saved.work_state.source_done, '2026-11-20'),
+    false
+  );
+
+  assert.equal(
+    f.stages.includes('backfill'),
+    false
+  );
+});
+
+test('forecast retries respect provider delay without further source reads', async () => {
+  const f = workerFixture();
+  let reads = 0;
+
+  f.deps.ingestProjectionNight = async () => {
+    reads++;
+
+    throw Object.assign(new Error('Rate limited'), {
+      code: 'PROJECTION_SOURCE_UNAVAILABLE',
+      kind: 'source',
+      status: 429,
+      retryAfterMs: 3600000,
+    });
+  };
+
+  const r = await processProjectionJob(
+    f.db,
+    { job_id: ID },
+    null,
+    f.deps
+  );
+
+  assert.equal(r.again, true);
+  assert.equal(r.retry_at, '2026-11-22T11:00:00.000Z');
+  assert.equal(reads, 1);
+  assert.equal(f.stages.includes('publish'), false);
+});
+
+test('maintenance excludes dirty dates before the initial historical boundary', async () => {
+  const f = workerFixture();
+
+  const original = f.db.rpc;
+  const filters = [];
+
+  f.db.rpc = async (name, args) => {
+    const reply = await original(name, args);
+
+    if (name === 'projection_claim') {
+      reply.data.job.job_kind = 'maintenance';
+    }
+
+    if (name === 'projection_work') {
+      reply.data.initial_history_floor =
+        '2026-08-30';
+
+      reply.data.timing = {
+        business_date: '2026-11-22',
+      };
+    }
+
+    return reply;
+  };
+
+  f.db.from = table => {
+    assert.equal(table, 'projection_dirty_nights');
+
+    const builder = {
+      select() {
+        return builder;
+      },
+      eq(key, value) {
+        filters.push(['eq', key, value]);
+        return builder;
+      },
+      gte(key, value) {
+        filters.push(['gte', key, value]);
+        return builder;
+      },
+      async limit() {
+        return { data: [] };
+      },
+    };
+
+    return builder;
+  };
+
+  const result = await processProjectionJob(
+    f.db,
+    { job_id: ID },
+    null,
+    f.deps
+  );
+
+  assert.equal(result.again, false);
+
+  assert.ok(
+    filters.some(
+      ([operation, key, value]) =>
+        operation === 'gte' &&
+        key === 'business_date' &&
+        value === '2026-08-30'
+    )
+  );
+});

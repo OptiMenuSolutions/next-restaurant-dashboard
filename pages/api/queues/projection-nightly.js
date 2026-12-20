@@ -7,6 +7,7 @@ import {
   projectionRetry,
   sendProjectionJob,
 } from '../../../lib/projections/nightlyQueue.js';
+import { createShift4ProjectionRateGate } from '../../../lib/pos/shift4ProjectionRateGate.js';
 
 export const config = { maxDuration: 300 };
 
@@ -19,7 +20,10 @@ export default projectionQueue.handleNodeCallback(async (message, metadata) => {
 
   const readSource = createProjectionSourceReader(adminDb, {
     provider: shift4,
-    fetchTickets: createShift4ProjectionReader(),
+    useHistoricalArchive: true,
+    fetchTickets: createShift4ProjectionReader({
+      rateGate: createShift4ProjectionRateGate(adminDb),
+    }),
   });
 
   const result = await processProjectionJob(adminDb, message, readSource);

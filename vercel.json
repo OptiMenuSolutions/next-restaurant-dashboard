@@ -94,6 +94,10 @@
     {
       "path": "/api/cron/score-value-nights",
       "schedule": "25 * * * *"
+    },
+    {
+      "path": "/api/cron/run-shift4-history",
+      "schedule": "*/5 * * * *"
     }
   ]
 }
