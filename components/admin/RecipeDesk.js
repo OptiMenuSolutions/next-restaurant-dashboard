@@ -377,6 +377,49 @@ export default function RecipeDesk({ restaurantId }) {
     return accept(await recipeRequest(restaurantId, { revision: latest.current.revision, ...body }, true));
   }
 
+  async function viewOriginal(path) {
+    // Open immediately so the browser doesn't block it
+    // while the authenticated request is running.
+    const tab = window.open('', '_blank');
+
+    if (!tab) {
+      setError('Allow pop-ups to view the original recipe.');
+      return;
+    }
+
+    tab.opener = null;
+
+    try {
+      const params = new URLSearchParams({
+        restaurant_id: restaurantId,
+        path,
+      });
+
+      const response = await adminFetch(
+        `/api/admin/recipe-document?${params.toString()}`,
+        { cache: 'no-store' }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || !result.url) {
+        throw new Error(
+          result.error || 'Could not open the recipe document.'
+        );
+      }
+
+      if (!tab.closed) {
+        tab.location.replace(result.url);
+      }
+    } catch (error) {
+      if (!tab.closed) tab.close();
+
+      setError(
+        error.message || 'Could not open the original recipe.'
+      );
+    }
+  }
+
   async function run(work) {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -685,8 +728,33 @@ export default function RecipeDesk({ restaurantId }) {
             return (
               <div key={item.id} className="rx-match">
                 <span style={{ minWidth: 0 }}>
-                  <strong style={{ display: 'block', fontSize: 13.5 }}>{item.name}</strong>
-                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{count(item.draft?.lines?.length || 0, 'ingredient')}</span>
+                  <strong style={{ display: 'block', fontSize: 13.5 }}>
+                    {item.name}
+                  </strong>
+
+                  <span
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      fontSize: 12,
+                      color: 'var(--muted)',
+                    }}
+                  >
+                    {count(item.draft?.lines?.length || 0, 'ingredient')}
+
+                    <span aria-hidden="true">·</span>
+
+                    <button
+                      type="button"
+                      className="rx-link"
+                      style={{ fontSize: 12 }}
+                      onClick={() => viewOriginal(item.path)}
+                    >
+                      View original
+                    </button>
+                  </span>
                 </span>
                 <Picker ariaLabel={`Dish for ${item.name}`} value={target} options={targetOptions} placeholder="Choose a dish" disabled={busy}
                   onChange={value => setTargets(old => ({ ...old, [item.id]: value }))} />
@@ -711,6 +779,14 @@ export default function RecipeDesk({ restaurantId }) {
     const special = hold && !/requires owner or admin approval|Review and confirm/i.test(hold) ? hold : '';
     const isPrep = editor.kind === 'prep';
     const suggested = loose.find(i => pairs[i.id] === editor.id);
+
+    const originalFiles = editor.id
+      ? files.filter(file =>
+          (file.items || []).some(
+            item => item.adopted === editor.id
+          )
+        )
+      : [];
     const itemOptions = [
       ...preps.filter(n => n.id !== editor.id).map(n => ({ value: `p:${n.id}`, label: n.name, meta: n.published ? 'batch' : 'confirm first', group: 'Batch preps' })),
       ...data.ingredients.map(i => ({ value: `i:${i.id}`, label: i.name, meta: i.unit, group: 'Ingredients' })),
@@ -742,6 +818,48 @@ export default function RecipeDesk({ restaurantId }) {
                   : [sectionOf(editor), editor.price != null && `${dollars(editor.price)} on the menu`, lines.length > 0 && count(lines.length, 'ingredient')].filter(Boolean).join(' · ')}
               </p>
               {editor.description && <p style={{ marginTop: 8, maxWidth: 620, fontSize: 13.5, lineHeight: 1.5 }}>{editor.description}</p>}
+
+              {originalFiles.length > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    marginTop: 14,
+                  }}
+                >
+                  {originalFiles.map(file => (
+                    <div
+                      key={file.path}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="rx-btn rx-small"
+                        onClick={() => viewOriginal(file.path)}
+                      >
+                        <Svg d="M14 3h7v7M21 3l-10 10M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
+                        View original
+                      </button>
+
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--muted)',
+                          overflowWrap: 'anywhere',
+                        }}
+                      >
+                        {file.name}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             {editor.id && (
               <Menu label="More for this recipe" icon={D.dots}>
@@ -994,14 +1112,62 @@ export default function RecipeDesk({ restaurantId }) {
       )}
 
       {sheetsOpen && (
-        <Dialog title={`${count(files.length, 'uploaded sheet')}`} width={560} onClose={() => setSheetsOpen(false)} showCloseButton>
+        <Dialog
+          title={`${count(files.length, 'uploaded sheet')}`}
+          width={720}
+          onClose={() => setSheetsOpen(false)}
+          showCloseButton
+        >
           <div>
             {files.map(f => (
-              <div key={f.path} style={{ display: 'flex', justifyContent: 'space-between', gap: 14, padding: '9px 0', borderTop: '1px solid var(--line-soft)', fontSize: 13.5 }}>
-                <span style={{ minWidth: 0, fontWeight: 600, overflowWrap: 'anywhere' }}>{f.name}</span>
-                <span style={{ flexShrink: 0, color: 'var(--muted)' }}>
-                  {!f.parsed ? 'Not read yet' : !(f.items || []).length ? 'No recipe found' : f.items.every(i => i.adopted) ? 'Matched' : 'To match'}
+              <div
+                key={f.path}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 14,
+                  padding: '12px 0',
+                  borderTop: '1px solid var(--line-soft)',
+                  fontSize: 13.5,
+                }}
+              >
+                <span
+                  style={{
+                    flex: '1 1 180px',
+                    minWidth: 0,
+                    fontWeight: 600,
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {f.name}
                 </span>
+
+                <span
+                  style={{
+                    flexShrink: 0,
+                    fontSize: 12.5,
+                    color: 'var(--muted)',
+                  }}
+                >
+                  {!f.parsed
+                    ? 'Not read yet'
+                    : !(f.items || []).length
+                      ? 'No recipe found'
+                      : f.items.every(i => i.adopted)
+                        ? 'Matched'
+                        : 'To match'}
+                </span>
+
+                <button
+                  type="button"
+                  className="rx-btn rx-small"
+                  onClick={() => viewOriginal(f.path)}
+                >
+                  <Svg d="M14 3h7v7M21 3l-10 10M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
+                  View original
+                </button>
               </div>
             ))}
           </div>
