@@ -3,9 +3,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import AdminShell, { PageHead } from '../../components/admin/AdminShell';
 import { useAdminFetch } from '../../lib/admin/useAdminFetch';
-import RecipeWorkspace from '../../components/client/RecipeWorkspace';
+import RecipeDesk from '../../components/admin/RecipeDesk';
 import useIsPhone from '../../lib/admin/useIsPhone';
-import supabase from '../../lib/supabaseClient';
 
 const MONO = "'IBM Plex Mono', ui-monospace, monospace";
 
@@ -84,202 +83,34 @@ function RestaurantPicker() {
   );
 }
 
-
-function InvoiceMatchingActivation({ restaurantId }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-
-    setData(null);
-    setError('');
-
-    async function load() {
-      try {
-        const { data: auth } = await supabase.auth.getSession();
-
-        if (!auth.session) {
-          throw new Error('Please sign in again.');
-        }
-
-        const response = await fetch(
-          `/api/admin/invoice-matching-activation?restaurant_id=${restaurantId}`,
-          {
-            cache: 'no-store',
-            headers: {
-              Authorization: `Bearer ${auth.session.access_token}`,
-            },
-          }
-        );
-
-        const result = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            result.error || 'Could not load matching status.'
-          );
-        }
-
-        if (active) setData(result);
-      } catch (e) {
-        if (active) setError(e.message);
-      }
-    }
-
-    load();
-
-    return () => {
-      active = false;
-    };
-  }, [restaurantId]);
-
-  const completion = data?.completion;
-
-  const mode = data?.mode || 'locked';
-
-  const modeLabels = {
-    locked: 'Waiting for confirmed recipes',
-    strict: 'Strict matching active',
-    normal: 'Normal matching active',
-  };
-
-  const modeDescriptions = {
-    locked:
-      'Invoices can be uploaded and stored. Ingredient matching begins when a recipe is confirmed.',
-    strict:
-      'Only direct matches to ingredients from confirmed recipes are eligible. Other invoice products remain unmatched.',
-    normal:
-      'The complete ingredient library is available for conservative invoice matching.',
-  };
-
-  return (
-    <section
-      style={{
-        border: '1px solid var(--line)',
-        borderRadius: 12,
-        padding: 18,
-        background: 'var(--shell)',
-      }}
-    >
-      <div
-        style={{
-          fontSize: 15,
-          fontWeight: 700,
-          marginBottom: 8,
-        }}
-      >
-        Invoice ingredient matching
-      </div>
-
-      {data && (
-        <>
-          <p
-            style={{
-              fontSize: 13,
-              color: 'var(--muted)',
-            }}
-          >
-            Recipes completed: {completion.completed}
-            /{completion.required}
-          </p>
-
-          <p
-            style={{
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            Status: {modeLabels[mode]}
-          </p>
-
-          <p
-            style={{
-              fontSize: 12.5,
-              color: 'var(--muted)',
-              marginBottom: 0,
-            }}
-          >
-            {modeDescriptions[mode]}
-          </p>
-        </>
-      )}
-
-      {!data && !error && (
-        <p
-          style={{
-            fontSize: 13,
-            color: 'var(--muted)',
-          }}
-        >
-          Loading matching status…
-        </p>
-      )}
-
-      {error && (
-        <p
-          role="alert"
-          style={{
-            color: 'var(--red)',
-            fontSize: 13,
-          }}
-        >
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
-
 export default function RecipesPage() {
   const router = useRouter();
   const isPhone = useIsPhone();
-  const [matchingRefresh, setMatchingRefresh] = useState(0);
 
   const restaurantId = typeof router.query.restaurant === 'string'
     ? router.query.restaurant
     : null;
-
-  const restaurantHref = restaurantId
-    ? `/admin/restaurants/${restaurantId}`
-    : '/admin/restaurants';
 
   return (
     <AdminShell
       section="Restaurants"
       sub="All restaurants"
       title="Recipes & prep"
-      back={isPhone ? { label: 'Restaurant', href: restaurantHref } : undefined}
+      fit={!!restaurantId}
+      back={isPhone ? { label: 'Restaurant', href: restaurantId ? `/admin/restaurants/${restaurantId}` : '/admin/restaurants' } : undefined}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {!isPhone && (
-          <a href={restaurantHref} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, alignSelf: 'flex-start', fontSize: 13, fontWeight: 700, color: 'var(--accent-deep)' }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
-            Restaurant
-          </a>
-        )}
-        <PageHead
-          kicker="RESTAURANTS · RECIPES & PREP"
-          title="Recipes & prep"
-          sub="The same recipe workspace the owner sees. Changes stay drafts until confirmed, and confirmed recipes are never overwritten."
-        />
-        {restaurantId ? (
-          <>
-            <InvoiceMatchingActivation
-              key={`${restaurantId}-${matchingRefresh}`}
-              restaurantId={restaurantId}
-            />
-            <RecipeWorkspace
-              restaurantId={restaurantId}
-              admin
-              showHeading={false}
-              onRecipePublished={() => setMatchingRefresh(n => n + 1)}
-            />
-          </>
-        ) : (
+      {restaurantId ? (
+        <RecipeDesk key={restaurantId} restaurantId={restaurantId} />
+      ) : (
+        <>
+          <PageHead
+            kicker="RESTAURANTS · RECIPES & PREP"
+            title="Recipes & prep"
+            sub="Choose a restaurant to open its recipes."
+          />
           <RestaurantPicker />
-        )}
-      </div>
+        </>
+      )}
     </AdminShell>
   );
 }

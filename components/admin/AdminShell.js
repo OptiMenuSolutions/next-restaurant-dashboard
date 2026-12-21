@@ -55,7 +55,7 @@ function initials(name) {
   return (parts[0]?.[0] || 'A').toUpperCase() + (parts[1]?.[0] || '').toUpperCase();
 }
 
-export default function AdminShell({ section, sub, title, children, back, hideBottomNav = false, fixedBack = false }) {
+export default function AdminShell({ section, sub, title, children, back, hideBottomNav = false, fixedBack = false, fit = false }) {
   const isPhone = useIsPhone();
   const router = useRouter();
   const [theme, toggleTheme] = useTheme();
@@ -142,7 +142,7 @@ export default function AdminShell({ section, sub, title, children, back, hideBo
   const first = String(me?.name || '').split(/\s+/)[0];
 
   return (
-    <div className="om-app" data-theme={theme} style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+    <div className="om-app" data-theme={theme} style={{ minHeight: '100vh', height: fit && !isPhone ? '100dvh' : undefined, display: 'flex', flexDirection: 'column' }}>
       <Head>
         <title>{`${title || section || 'Admin'} · OptiMenu Admin`}</title>
         <meta name="robots" content="noindex, nofollow" />
@@ -272,9 +272,9 @@ export default function AdminShell({ section, sub, title, children, back, hideBo
       )}
 
       {me ? (
-        <main style={{ flex: 1, padding: isPhone
+        <main style={{ flex: 1, minHeight: fit ? 0 : undefined, padding: isPhone
           ? `${fixedBack ? 56 : 16}px 16px ${hideBottomNav ? '20px' : 'calc(64px + env(safe-area-inset-bottom) + 20px)'}`
-          : `24px ${PAGE_PAD} 56px`,
+          : `24px ${PAGE_PAD} ${fit ? 24 : 56}px`,
           display: 'flex', flexDirection: 'column', gap: isPhone ? 16 : 24 }}>
           {children}
         </main>
