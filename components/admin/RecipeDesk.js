@@ -121,6 +121,7 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const dollars = n => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const MIME = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
   csv: 'text/csv',
   txt: 'text/plain',
 };
@@ -1036,7 +1037,7 @@ export default function RecipeDesk({ restaurantId }) {
         <div className="rx-tools">
           <input className="rx-search" type="search" placeholder="Search dishes" aria-label="Search recipes" value={query} onChange={e => setQuery(e.target.value)} />
           <button type="button" className="rx-pri" disabled={busy || dirty} onClick={() => file.current.click()}><Svg d={D.upload} />Upload{phone ? '' : ' recipes'}</button>
-          <input ref={file} type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.xlsx"
+          <input ref={file} type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.xlsx,.xlsm"
             onChange={e => { const chosen = [...e.target.files]; e.target.value = ''; if (chosen.length) run(() => upload(chosen)); }} />
           <Menu label="More" icon={D.dots}>
             {data.draftLeft > 0 && (

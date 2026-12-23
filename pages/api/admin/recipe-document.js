@@ -5,7 +5,7 @@ const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const FILE_PATH =
-  /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(pdf|jpg|png|webp|txt|csv|xlsx)$/i;
+  /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(pdf|jpg|png|webp|txt|csv|xlsx|xlsm)$/i;
 
 const EXPIRATION_SECONDS = 600;
 

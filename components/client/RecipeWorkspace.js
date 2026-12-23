@@ -422,13 +422,15 @@ export default function RecipeWorkspace({
   async function upload(file) {
     if (!file) return;
 
-const mime = /\.xlsx$/i.test(file.name)
-  ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  : /\.csv$/i.test(file.name)
-    ? 'text/csv'
-    : file.type || (
-        /\.txt$/i.test(file.name) ? 'text/plain' : ''
-      );
+    const mime = /\.xlsm$/i.test(file.name)
+      ? 'application/vnd.ms-excel.sheet.macroEnabled.12'
+      : /\.xlsx$/i.test(file.name)
+        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        : /\.csv$/i.test(file.name)
+          ? 'text/csv'
+          : file.type || (
+              /\.txt$/i.test(file.name) ? 'text/plain' : ''
+            );
 
     const signed = await post({
       action: 'sign',
@@ -1481,7 +1483,7 @@ const mime = /\.xlsx$/i.test(file.name)
                       Upload more recipes
                       <input
                         type="file"
-                        accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.xlsx"
+                        accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.xlsx,.xlsm"
                         disabled={busy || dirty}
                         style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
                         onChange={event => {
@@ -1520,7 +1522,7 @@ const mime = /\.xlsx$/i.test(file.name)
                 <span style={button}>Choose file</span>
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.xlsx"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.xlsx,.xlsm"
                   disabled={busy || dirty}
                   style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
                   onChange={event => {
