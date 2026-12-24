@@ -83,7 +83,7 @@ async function handler(req, res) {
       results.success.push({ locationId: conn.shift4_location_id, ...counts });
     } catch (err) {
       console.error(`[cron:pos-menu] location ${conn.shift4_location_id} failed:`, err.message);
-      results.failed.push({ locationId: conn.shift4_location_id, error: err.message });
+      results.failed.push({ restaurantId: conn.restaurant_id, locationId: conn.shift4_location_id, error: err.message });
     }
   }
 
@@ -91,7 +91,7 @@ async function handler(req, res) {
     await sendCronAlert(
       'POS menu sync cron',
       `${results.failed.length} Shift4 menu sync(s) failed.`,
-      results.failed.map((f) => `Location ${f.locationId}: ${f.error}`)
+      results.failed.map((f) => `restaurant ${f.restaurantId}, location ${f.locationId}: ${f.error}`)
     );
   }
 
