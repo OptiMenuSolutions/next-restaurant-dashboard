@@ -9,6 +9,7 @@ import { createClient } from '@supabase/supabase-js';
 import fs from 'fs';
 import path from 'path';
 import { logAiUsage } from '../../../lib/logAiUsage';
+import { sendCronAlert } from '../../../lib/cronAlert';
 
 // Vercel's serverless functions have a hard 4.5MB request body limit,
 // enforced at the platform level — not configurable via formidable's own
@@ -2048,6 +2049,7 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.error('[parse-menu] Error:', err);
+    await sendCronAlert('Menu upload', `A menu could not be read for restaurant ${restaurantId}.`, [err.message || 'Unknown error']);
     for (const file of fileList) {
       try { fs.unlinkSync(file.filepath); } catch {}
     }

@@ -14,6 +14,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
 import path from 'path';
 import { logAiUsage } from '../../../lib/logAiUsage';
+import { sendCronAlert } from '../../../lib/cronAlert';
 import { isInternalCall } from '../../../lib/scannerAuth';
 import {
   ingredientIdentityConflicts,
@@ -1577,6 +1578,7 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.error('[parse-invoice] Error:', err);
+    await sendCronAlert('Invoice upload', `An invoice could not be read for restaurant ${restaurantId}.`, [err.message || 'Unknown error']);
     streamEvent(res, { type: 'error', error: err.message || 'Failed to parse invoice' });
     res.end();
   }
